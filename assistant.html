@@ -34,7 +34,9 @@
       <label>对标签的要求<textarea class="text" id="ai-instruction" rows="2" maxlength="500" placeholder="例如，每题标知识点和解法，再按基础、中等、较难给一个标签"></textarea></label>
       <label>参考标签（选填）<input id="ai-vocab" class="text" maxlength="500" placeholder="逗号分隔，例如　椭圆，弦长，中档，例题" autocomplete="off"></label>
       <button id="ai-reuse" class="link">填入我的常用标签</button>
-      <p class="hint">仅发送下方勾选的题干文字、上面的要求和参考词. 不附加图、答案、解析、目录或原题编号. 若出处写在题面中，会一并发送. 有图、缺字或题干不完整的题会暂时跳过.</p>
+      <label class="ai-image-toggle"><input id="ai-images" type="checkbox" autocomplete="off">允许 AI 看题干图（需支持看图的接口和模型，可能额外计费）</label>
+      <p id="ai-text-hint" class="hint">仅发送下方勾选的题干文字、上面的要求和参考词. 不附加图、答案、解析、目录或原题编号. 若出处写在题面中，会一并发送. 有图、缺字或题干不完整的题会暂时跳过.</p>
+      <p id="ai-image-hint" class="hint" hidden>确认后会把勾选题目的题干文字和下方展示的全部题干图、标签要求及参考词发给服务商. 不附加答案、解析、目录或原题编号. 题面和图中的出处、姓名等也会发出，请先核对隐私和分享权限. 仅接收无转换提示的 PNG、JPEG 原图，长边不超过 2048 像素，原图及本机转成的 PNG 各不超过 1 MiB. 每次预览最多 12 张图，每组发送最多 6 张图.</p>
       <div id="ai-samples"></div>
       <p id="ai-sample-tip" class="hint"></p>
       <button class="link" id="ai-retry" hidden>重新纳入本页放弃或信息不足的题</button>
@@ -46,7 +48,7 @@
     </section>
     <details id="ai-manual">
       <summary>不用 Key，手动复制给 WorkBuddy 等助手</summary>
-      <p class="hint">检查要交给外部 AI 的内容. 每次复制一组，粘回同一组的回复.</p>
+      <p class="hint" id="ai-copy-hint">检查要交给外部 AI 的内容. 手动打标每次按列表顺序复制勾选的前 10 题，粘回同一组的回复.</p>
       <button id="ai-copy">生成并复制提示词</button>
       <div id="ai-paste-area" hidden>
         <textarea class="text" id="ai-prompt" rows="4" aria-label="提示词" readonly></textarea>

@@ -624,8 +624,12 @@ def read_brush(r, ctx):
 def read_seg_base(r, w):
     """esSeg::Serialize 0x10127150 (type WORD already read)"""
     m = None if (w & 1) else read_matrix(r)
-    n = r.u16(); pts = struct.unpack('<%df' % (2 * n), r.raw(8 * n)) if n else ()
-    return {'matrix': m, 'pts': pts}
+    n = r.u16()
+    raw = r.raw(8 * n)
+    # Keep the signed coordinates without a float round-trip. A negative
+    # coordinate can otherwise be canonicalised to a NaN in WebAssembly.
+    return {'matrix': m, 'pts': struct.unpack('<%df' % (2*n), raw),
+            'ipts': struct.unpack('<%di' % (2*n), raw)}
 
 SEG_BASE_TYPES = {0x6001: 'Point', 0x4701: 'Line', 0x4702: 'Gon', 0x4703: 'Bezier', 0x4704: 'HVLine',
                   0x4708: 'Curve', 0x4285: 'Ellipse', 0x4a8a: 'EllipseEx', 0xc081: 'Frame'}

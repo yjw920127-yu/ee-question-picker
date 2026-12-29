@@ -4,13 +4,15 @@ const picker=(()=>{
   const demoMarks=new Map(practiceRows.map((r,i)=>[r.revision,{
     ...blankMark(),tags:i>=4?[]:[r.demo.label,...[["基础","周测"],["周测"],["基础"],["例题"]][i]],star:false,
   }]));
-  let lists=new Map(),practiceLists=new Map();
+  let lists=new Map(),practiceLists=new Map(),corrections=new Map();
+  const demoSources=new Map(),sourceEdits=()=>shelf.practice?demoSources:corrections;
+  let sourceMode=false,restoreSource=false;
   let personal=new Map(),directoryHandle=null,stored=true,canWrite=true,persisting=0;
-  let scope="all",bookId=0,page=0,rows=[],results=[],current=new Map();
-  let assistant,planFilter=null;
+  let scope="all",bookId=0,page=0,rows=[],results=[],otherResults=[],current=new Map();
+  let assistant,planFilter=null,relatedTab=false,lastQuery="";
   let version=0,readBusy=false,exporting=false,timer,noticeTimer;
-  let editing=[],locks=new Set(),waiting=null,proposed=null,drawer=null,tagPool=[];
-  const activeTags=new Set(),oldById=new Map(),byRevision=new Map();
+  let batch=null,editing=[],locks=new Set(),waiting=null,proposed=null,drawer=null,tagPool=[];
+  const activeTags=new Set(),oldById=new Map(),oldSources=new Map(),byRevision=new Map();
   const marked=()=>shelf.practice?demoMarks:personal;
   const mark=r=>marked().get(r.revision)||blankMark();
   const isSaved=r=>mark(r).star;
@@ -51,7 +53,13 @@ const picker=(()=>{
     return [...new Set(rows.flatMap(r=>mark(r).tags))].sort((a,b)=>a.localeCompare(b,"zh-Hans-CN"));
   }
   function index() {
-    rows=shelf.all();oldById.clear();byRevision.clear();
+    rows=shelf.all();oldById.clear();oldSources.clear();byRevision.clear();
+    Sources.identify(rows);
+    for (const r of rows) Sources.update(r,sourceEdits());
+    for (const [revision,correction] of sourceEdits()) for (const id of correction.origins||[]) {
+      if (!oldSources.has(id)) oldSources.set(id,[]);
+      oldSources.get(id).push(revision);
+    }
     for (const [revision,m] of marked()) for (const id of m.origins) {
       if (!oldById.has(id)) oldById.set(id,[]);
       oldById.get(id).push(revision);
@@ -69,6 +77,11 @@ const picker=(()=>{
       return k!==row.revision&&prior&&(prior.star||prior.tags.length)&&!seen.includes(k)&&!prior.reviewed?.includes(row.revision);
     });
   }
+  function earlierSources(row) {
+    if (!row.origin||sourceEdits().has(row.revision)) return [];
+    return (oldSources.get(row.origin)||[]).map(id=>sourceEdits().get(id)).filter(edit=>
+      Sources.fields.some(k=>Object.hasOwn(edit,k)&&edit[k]!==row.fields[k]));
+  }
   function setMark(row,m) {
     if (!m.tags.length&&!m.star&&!m.reviewed?.length) marked().delete(row.revision);
     else marked().set(row.revision,{...m,origins:unique([...m.origins,...(byRevision.get(row.revision)||[row]).map(r=>r.origin).filter(Boolean)])});
@@ -80,13 +93,13 @@ const picker=(()=>{
   async function persistReal() {
     if (!canWrite) {stored=false;status("未能读出旧标记，本页已暂停写入本机存储. 请导出个人备份.",true);return;}
     persisting++;
-    try {await store.put("marks",backup(personal,lists));stored=true;}
+    try {await store.put("marks",backup(personal,lists),Sources.listEdits(corrections));stored=true;}
     catch {stored=false;status("浏览器未能保存标记. 请在「标签与备份」里导出备份，关闭前保留文件.",true);}
     finally {persisting--;privacy();}
   }
   function privacy() {
-    $("private-tip").textContent=shelf.practice?"示例可自由试用，原库只读.":!stored?"标签暂未保存，请导出备份.":
-      persisting?"正在保存个人标记…":"原库只读，标记已存本机.";
+    $("private-tip").textContent=shelf.practice?"示例可自由试用，原库只读.":!stored?"本机未保存，请先导出备份.":
+      persisting?"正在保存个人标记…":personal.size||lists.size||corrections.size?"原库只读. 标记仅存本机，换浏览器或升级前请先导出个人备份.":"原库只读，标记保存在本机.";
   }
   function refreshMarks() {
     index();
@@ -114,7 +127,7 @@ const picker=(()=>{
     for (const b of shelf.books) books.append(facet(b.label,b.rows.length,bookId===b.id,()=>{
       bookId=bookId===b.id?0:b.id;scope="all";syncDirectories();renderNav();filter();
     },"book","sourcebook"));
-    $("example").hidden=!shelf.practice;
+    $("example").hidden=!shelf.practice;showResume();
     $("unload").hidden=shelf.practice;
     privacy();assistant?.counts();
   }
@@ -144,72 +157,239 @@ const picker=(()=>{
     $("directory").replaceChildren(new Option("全部目录",""),...names.map(n=>new Option(n,n)));
     $("directory").title="全部目录";
   }
+  // Each row of the source chooser is a union. Counts respect every
+  // other field, the current books, tags and search, across both tabs.
+  const selectedSource=Object.fromEntries(Sources.fields.map(k=>[k,new Set()]));
+  const moreSources=new Set(),sourceTerms=new Map();
+  const sourceCount=()=>Sources.fields.reduce((n,k)=>n+selectedSource[k].size,0);
+  function clearSources() {
+    for (const set of Object.values(selectedSource)) set.clear();
+    moreSources.clear();sourceTerms.clear();
+  }
+  function selectSource(field,value) {
+    const set=selectedSource[field];
+    if (value===null) set.clear();
+    else if (set.has(value)) set.delete(value);
+    else set.add(value);
+    filter();
+  }
+  let sourcePool=[],selectableTags=[];
+  function sourceHit(r,omit="") {
+    return Sources.fields.every(k=>k===omit||!selectedSource[k].size||selectedSource[k].has(r.fields[k]));
+  }
+  function sourceChoices(k,area,count) {
+    const set=selectedSource[k];
+    const compare=k==="period"?(a,b)=>b.localeCompare(a,"zh-CN",{numeric:true}):
+      (a,b)=>count.get(b)-count.get(a)||a.localeCompare(b,"zh-CN");
+    const values=[...count.keys()].filter(Boolean).sort(compare);
+    if (count.has("")) values.push("");
+    const expanded=moreSources.has(k),query=normalize(sourceTerms.get(k));
+    const active=values.filter(v=>set.has(v));
+    const options=values.filter(v=>!set.has(v)&&(!query||normalize(v||"未填").includes(query)));
+    const host=area.querySelector(".source-choice-list");
+    function chip(v,total) {
+      const b=button(v===null?"不限":v||"未填",()=>selectSource(k,v),"source-chip");
+      b.setAttribute("aria-pressed",String(v===null?!set.size:set.has(v)));
+      if (v!==null) b.append(node("small",String(total)));
+      return b;
+    }
+    const visible=expanded?options:options.slice(0,Math.max(0,5-active.length));
+    host.replaceChildren(chip(null),...[...active,...visible].map(v=>chip(v,count.get(v))));
+    if (query&&!options.length&&!active.length) host.append(node("span","没有找到","hint"));
+    if (expanded||options.length>visible.length) {
+      const more=button(expanded?"收起":"更多",()=>{
+        sourceTerms.delete(k);
+        if (expanded) moreSources.delete(k);else moreSources.add(k);
+        renderSourcePanel();
+        const input=$("source-groups").querySelector('[data-field="'+k+'"] input');
+        if (input) input.focus({preventScroll:true});
+      },"link more-source");
+      more.setAttribute("aria-expanded",String(expanded));host.append(more);
+    }
+  }
+  function renderSourcePanel() {
+    const n=sourceCount(),toggle=$("source-toggle"),panel=$("source-panel");
+    const described=rows.filter(r=>Sources.has(r.fields)).length;
+    toggle.hidden=!described&&!n;
+    if (toggle.hidden) panel.hidden=true;
+    toggle.setAttribute("aria-expanded",String(!panel.hidden));
+    toggle.querySelector("span").textContent="来源筛选"+(n?" · "+n:"");
+    $("clear-source").hidden=!n;
+    if (panel.hidden) return;
+    $("source-summary").textContent="已打开的题中有 "+described+" 题注明了来源."+
+      (!$("formula-bar").hidden?" 下列计数合并文字和公式结果.":"");
+    const host=$("source-groups");host.replaceChildren();
+    for (const k of Sources.fields) {
+      const tally=new Map();
+      for (const row of sourcePool) {
+        if (!sourceHit(row,k)) continue;
+        const v=row.fields[k];tally.set(v,(tally.get(v)||0)+1);
+      }
+      for (const v of selectedSource[k]) if (!tally.has(v)) tally.set(v,0);
+      const area=node("div",null,"source-group");area.dataset.field=k;
+      const name=Sources.labels[k];
+      const title=node("h3",name),items=node("div",null,"source-group-items");
+      if (moreSources.has(k)&&tally.size>8) {
+        const search=node("input",null,"text");search.type="search";search.autocomplete="off";
+        search.placeholder="查找"+name;search.setAttribute("aria-label",search.placeholder);
+        search.value=sourceTerms.get(k)||"";
+        search.oninput=()=>{sourceTerms.set(k,search.value);sourceChoices(k,area,tally);};
+        items.append(search);
+      } else sourceTerms.delete(k);
+      items.append(node("div",null,"source-choice-list"));area.append(title,items);host.append(area);
+      sourceChoices(k,area,tally);
+    }
+  }
   function filter(reset=true) {
-    clearTimeout(timer);
+    clearTimeout(timer);timer=null;
     if (reset) page=0;
     const terms=normalize($("search").value).split(/\s+/).filter(Boolean);
     const dir=$("directory").value;
-    const direct={plain:0,folder:0,tag:0,mix:0};
-    results=[];
+    const direct={plain:0,folder:0,tag:0,source:0,mix:0};sourcePool=[];selectableTags=[];
+    const exact=[],related=[],required=[...activeTags];
+    const query=JSON.stringify([terms,planFilter]);
+    if (query!==lastQuery) {lastQuery=query;relatedTab=false;}
     for (const row of rows) {
       if (bookId&&row.bank!==bookId||dir&&row.directory!==dir) continue;
       const tags=mark(row).tags;
-      if (scope==="star"&&!isSaved(row)||scope==="untagged"&&tags.length||scope==="changed"&&!earlier(row).length) continue;
-      if (![...activeTags].every(t=>tags.includes(t))) continue;
-      let reason="";
-      if (terms.length) {
-        const keys=normalize(tags.join(" "));
-        const inBody=t=>row.plainKey.includes(t),inPath=t=>row.pathKey.includes(t),inTags=t=>keys.includes(t);
-        if (!terms.every(t=>inBody(t)||inPath(t)||inTags(t)||row.numberKey===t||"#"+row.numberKey===t)) continue;
-        if (terms.every(inBody)) {direct.plain++;reason="题面";}
-        else if (terms.every(inPath)) {direct.folder++;reason="目录或库名";}
-        else if (terms.every(inTags)) {direct.tag++;reason="标签";}
-        else {direct.mix++;reason="组合";}
+      if (scope==="star"&&!isSaved(row)||scope==="changed"&&!earlier(row).length) continue;
+      if (!required.every(t=>tags.includes(t))) continue;
+      const hit=terms.length?matchTerms(row,tags,terms):{kind:"",symbols:[]};
+      if (!hit) continue;
+      const ai=planFilter?Assistant.score(planFilter,row,tags):null;
+      if (planFilter&&!ai) continue;
+      // Selecting a tag exits “untagged”, but leaves the other filters in place.
+      if (scope==="untagged"&&tags.length) {
+        if (sourceHit(row)) selectableTags.push(row);
+        continue;
       }
-      if (planFilter) {
-        const rank=Assistant.score(planFilter,row,tags);
-        if (!rank) continue;
-        row.score=rank.points;reason=rank.matched.join("、");
+      sourcePool.push(row);
+      if (!sourceHit(row)) continue;
+      row.score=ai?.points||0;
+      const evidence=unique([...hit.symbols,...(ai?.symbols||[])]);
+      if (evidence.length) {
+        row.reason="相关公式 · "+evidence.join("、");related.push(row);
+      } else {
+        if (hit.kind) direct[hit.kind]++;
+        row.reason=ai?ai.matched.join("、"):({plain:"题面",folder:"目录或库名",source:"来源",tag:"标签",mix:"组合"}[hit.kind]||"");
+        exact.push(row);
       }
-      row.reason=reason;results.push(row);
     }
+    if (!related.length) relatedTab=false;
+    else if (!exact.length) relatedTab=true;
+    const showRelated=relatedTab;
+    $("formula-bar").hidden=!related.length;
+    $("text-tab").disabled=!exact.length;
+    $("text-tab").textContent="文字命中 "+exact.length;
+    $("formula-tab").textContent="相关公式 "+related.length;
+    $("text-tab").setAttribute("aria-pressed",String(!showRelated));
+    $("formula-tab").setAttribute("aria-pressed",String(showRelated));
+    $("formula-tip").textContent=!exact.length?"没有文字命中，已列出题干符号相关的题.":showRelated?
+      "仅列题干符号命中，未重复列入文字结果.":"另有 "+related.length+" 道题含相关符号.";
+    results=showRelated?related:exact;
+    otherResults=showRelated?exact:related;
     if (planFilter) results.sort((a,b)=>b.score-a.score);
     const total=Math.max(1,Math.ceil(results.length/pageSize));
     page=Math.max(0,Math.min(page,total-1));
-    const filtered=!!(terms.length||scope!=="all"||bookId||dir||activeTags.size||planFilter);
+    const filtered=!!(terms.length||scope!=="all"||bookId||dir||activeTags.size||sourceCount()||planFilter);
     $("count").textContent=(filtered?"找到 ":"共 ")+results.length+" 题";
     $("prev").disabled=page===0;$("next").disabled=page+1>=total;
     $("pages").hidden=total<=1;$("number").textContent=(page+1)+" / "+total;
     $("clear-filters").hidden=!filtered;$("shortcut").hidden=!!terms.length;
     const reasons=[];
-    if (terms.length) for (const [k,label] of [["plain","题面"],["folder","目录或库名"],["tag","标签"],["mix","题号或组合"]])
+    if (terms.length) for (const [k,label] of [["plain","题面"],["source","来源"],["folder","目录或库名"],["tag","标签"],["mix","题号或组合"]])
       if (direct[k]) reasons.push(label+" "+direct[k]);
     $("match").replaceChildren();
     if (planFilter) {
       const text=planFilter.groups.map(g=>g.join(" / ")).join("、")+(planFilter.exclude.length?"，排除 "+planFilter.exclude.join("、"):"");
       $("match").append(button("AI 找题 · "+text+" ×",()=>{planFilter=null;filter();},"pill on"),node("span","按关键词命中排序"));
     }
-    if (reasons.length&&!planFilter) $("match").append(node("span",reasons.join("　·　")));
-    renderFacets(scope==="untagged"?rows:results);
+    if (reasons.length&&!planFilter&&!showRelated) $("match").append(node("span",reasons.join("　·　")));
+    renderSourcePanel();
+    for (const k of Sources.fields) for (const v of selectedSource[k]) {
+      const chip=button((v||Sources.labels[k]+"未填")+" ×",()=>selectSource(k,v),"pill source-on");
+      chip.title="移除"+Sources.labels[k]+"筛选";$("match").append(chip);
+    }
+    renderFacets(scope==="untagged"?selectableTags:results);
     if (activeTags.size) $("match").append(node("span","同时含有"));
     for (const t of activeTags) $("match").append(button(t+" ×",()=>{activeTags.delete(t);renderNav();filter();},"pill on"));
     $("match").hidden=!$("match").childElementCount;
     renderPage();
   }
   function resetFilters() {
-    activeTags.clear();planFilter=null;$("tag-search").value="";bookId=0;scope="all";$("search").value="";syncDirectories();renderNav();filter();
+    activeTags.clear();clearSources();planFilter=null;$("tag-search").value="";bookId=0;scope="all";$("search").value="";syncDirectories();renderNav();filter();
+  }
+  // Only navigate pictures of this one field. Opening a stem image must
+  // never reveal answer or solution figures from the same record.
+  const pictureName=(pic,field)=>pic.option?pic.option+" 项配图":({stem:"题干配图",answer:"答案配图",solution:"解析配图"})[field];
+  let gallery=null;
+  function scalePicture(scale=1) {
+    if (!gallery) return;
+    const stage=$("picture-stage"),img=$("picture-host").firstElementChild;
+    if (!img||!img.naturalWidth||!img.naturalHeight) return;
+    const fit=Math.min((stage.clientWidth-40)/img.naturalWidth,(stage.clientHeight-40)/img.naturalHeight);
+    const unit=gallery.pictures[gallery.index].preview?fit:Math.min(fit,2.5);
+    gallery.scale=scale;
+    img.width=Math.max(1,Math.round(img.naturalWidth*unit*scale));
+    img.height=Math.max(1,Math.round(img.naturalHeight*unit*scale));
+    $("picture-minus").disabled=scale<=1;$("picture-plus").disabled=scale>=4;
+    $("picture-fit").textContent=scale===1?"适应窗口":"重置 · "+Math.round(scale*100)+"%";
+    stage.scrollLeft=(stage.scrollWidth-stage.clientWidth)/2;
+    stage.scrollTop=(stage.scrollHeight-stage.clientHeight)/2;
+  }
+  function browsePicture(delta) {
+    if (!gallery) return;
+    const {pictures,index,field}=gallery;
+    const i=Math.max(0,Math.min(pictures.length-1,index+delta));
+    gallery.index=i;gallery.scale=1;
+    const pic=pictures[i],img=node("img");
+    img.alt=pictureName(pic,field);
+    $("picture-title").textContent=img.alt+(pic.preview?" · "+pic.preview+" 近似预览，请在 EE 核对":"");
+    $("picture-index").textContent=(i+1)+" / "+pictures.length;
+    $("picture-prev").disabled=i===0;$("picture-next").disabled=i+1===pictures.length;
+    $("picture-index").parentElement.hidden=pictures.length<2;
+    $("picture-host").replaceChildren(img);
+    img.onload=()=>{if (img.isConnected) scalePicture();};
+    img.onerror=()=>img.replaceWith(node("span","本图无法预览，请在原库核对.","warning-text"));
+    img.src=pic.data;
+  }
+  function bindPictures() {
+    const dialog=$("picture-dialog");
+    dialog.onclose=()=>{gallery=null;$("picture-host").replaceChildren();};
+    const zoom=delta=>{if (gallery) scalePicture(Math.min(4,Math.max(1,gallery.scale+delta)));};
+    $("picture-plus").onclick=()=>zoom(.5);$("picture-minus").onclick=()=>zoom(-.5);
+    $("picture-fit").onclick=()=>scalePicture();
+    $("picture-prev").onclick=()=>browsePicture(-1);$("picture-next").onclick=()=>browsePicture(1);
+    dialog.onkeydown=e=>{
+      if (e.ctrlKey||e.metaKey||e.altKey) return;
+      if (["ArrowLeft","ArrowRight"].includes(e.key)&&gallery.pictures.length>1)
+        browsePicture(e.key==="ArrowLeft"?-1:1);
+      else if (["=","+","-"].includes(e.key)) zoom(e.key==="-"?-.5:.5);
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("resize",()=>{if (gallery) scalePicture(gallery.scale);});
+  }
+  function viewPictures(pictures,index,field="stem") {
+    gallery={pictures,index,field,scale:1};
+    $("picture-dialog").showModal();browsePicture(0);
   }
   function showPart(value,images,field) {
-    const body=localMath(value||"");
-    const grid=node("div",null,"picture-grid");
-    for (const pic of images.filter(i=>i.field===field)) {
-      const img=node("img",null,"pic");img.src=pic.data;img.alt=pic.option?pic.option+" 项配图":"原题配图";
-      img.onerror=()=>img.replaceWith(node("span","配图请到 EE 核对.","warning-text"));
+    const body=localMath(value||""),pictures=images.filter(i=>i.field===field);
+    let grid;
+    pictures.forEach((pic,index)=>{
+      const img=node("img",null,"pic");img.alt=pictureName(pic,field);
+      const thumb=button("",()=>viewPictures(pictures,index,field),"picture-thumb");
+      thumb.title="放大查看"+img.alt;thumb.setAttribute("aria-label",thumb.title);
+      img.onerror=()=>thumb.replaceWith(node("span","配图请到 EE 核对.","warning-text"));
+      img.src=pic.data;thumb.append(img);
       if (pic.option) {
-        const pair=node("div");pair.append(node("b",pic.option+"."),img);grid.append(pair);
-      } else body.append(img);
-    }
-    if (grid.childElementCount) body.append(grid);
+        if (!grid) {grid=node("div",null,"picture-grid");body.append(grid);}
+        const pair=node("div");pair.append(node("b",pic.option+"."),thumb);grid.append(pair);
+      } else {
+        grid=null;body.append(thumb);
+      }
+    });
     return body;
   }
   function pickDisplay(btn,row) {
@@ -236,7 +416,7 @@ const picker=(()=>{
     card.append(stem);
     const notes=[...q.notes];
     if (!row.compatible) notes.push("该题只支持定位，不能直接中转");
-    if (q.notes.length) notes.push("中转保留原题，请在 EE 核对");
+    if (q.notes.length&&!q.notes.some(t=>t.includes("EE"))) notes.push("中转保留原题，请在 EE 核对");
     const explanation=node("details",null,"explanation");
     const sum=node("summary");sum.append(node("span","答案与解析"),icon("down"));
     explanation.append(sum);
@@ -254,10 +434,19 @@ const picker=(()=>{
       if (activeTags.has(label)) activeTags.delete(label);else activeTags.add(label);
       renderNav();filter();window.scrollTo(0,0);
     },"pill"+(activeTags.has(label)?" on":"")));
-    const change=button("标签",()=>openTags([row]),"edit-tags","mark");
+    const change=button("标签",()=>openTags([row],false,q),"edit-tags","mark");
     change.title="添加或编辑个人标签";chips.append(change);
-    if (earlier(row).length) chips.append(button("核对旧标记",()=>openTags([row],true),"link warning-text"));
-    if (row.reason&&row.reason!=="题面") chips.append(node("small","匹配"+row.reason,"why"));
+    const cue=Sources.fields.map(k=>row.fields[k]).filter(Boolean).join(" · ");
+    const manual=sourceEdits().has(row.revision);
+    const from=button(cue||"来源",()=>openTags([row],false,q,true),"edit-source"+(cue?" with-value":""));
+    from.title=(manual?"手动修改":cue?"题头识别":"补充来源")+"，点击编辑"+(row.heading?"　"+row.heading:"");
+    from.setAttribute("aria-label","编辑来源"+(cue?"，"+cue:""));chips.append(from);
+    if (earlierSources(row).length) chips.append(button("核对旧来源",()=>openTags([row],false,q,true),"link prior-source"));
+    if (earlier(row).length) chips.append(button("核对旧标记",()=>openTags([row],true,q),"link warning-text"));
+    if (row.reason&&row.reason!=="题面") {
+      const symbol=row.reason.startsWith("相关公式");
+      chips.append(node("small",(symbol?"":"匹配")+row.reason,symbol?"why math-hit":"why"));
+    }
     const dup=byRevision.get(row.revision)?.length;
     if (dup>1) chips.append(node("small",dup+" 处原题相同，共用标记","why"));
     const reveal=button("答案与解析",()=>{explanation.open=!explanation.open;},"reveal");
@@ -351,6 +540,7 @@ const picker=(()=>{
   async function locate(row) {
     if ($("drawer").open) $("drawer").close();
     const id="item-"+row.bank+"-"+row.id;
+    if (otherResults.includes(row)) {relatedTab=!relatedTab;filter();}
     let idx=results.indexOf(row);
     if (idx<0) {
       resetFilters();idx=results.indexOf(row);
@@ -397,23 +587,207 @@ const picker=(()=>{
       options.append(b);
     }
   }
-  function openTags(list,previous=false) {
-    if (!list.length) return;
+  // The same ordered preview is used for checking a saved list and a batch.
+  // Read only the first screenful, then more at the teacher's request.
+  function showSequence(host,entries,selection=null) {
+    host.replaceChildren();
+    let next=0;
+    const more=button("",append,"link sequence-more");
+    host.append(more);
+    function append() {
+      const start=next;
+      next=Math.min(entries.length,next+10);
+      const previews=[];
+      for (let index=start;index<next;index++) {
+        const {row,source,number,missing}=entries[index],n=index+1;
+        const slot=node("div",null,"sequence-item"),body=node("div",null,"sequence-body");
+        const heading=node("div",null,"sequence-head");
+        const location=source+" · #"+number;
+        if (selection) {
+          const box=node("input");box.type="checkbox";box.checked=selection.picked.has(row.revision);
+          box.value=row.revision;box.setAttribute("aria-label","第 "+n+" 题，"+location);
+          box.onchange=()=>{
+            if (box.checked) selection.picked.add(row.revision);else selection.picked.delete(row.revision);
+            updateBatch();
+          };
+          slot.append(box);slot.onclick=e=>{
+            if (e.target!==box&&!e.target.closest("button")&&!window.getSelection()?.toString()) box.click();
+          };
+        }
+        const idx=node("span",String(n).padStart(2,"0"),"sequence-no");idx.setAttribute("aria-label","第 "+n+" 题");
+        slot.append(idx,body);body.append(heading);host.insertBefore(slot,more);
+        heading.append(node("span",location));
+        if (missing) {
+          slot.classList.add("unavailable");
+          body.append(node("span",missing,"missing-message"));continue;
+        }
+        if (selection?.hits.has(row.revision)&&selection.hits.size<entries.length)
+          heading.append(node("span","筛选命中","sequence-hit"));
+        if (!selection&&(row.fileBase!==source||row.id!==number))
+          heading.append(node("span","当前来自 "+row.book+" #"+row.id,"sequence-alt"));
+        const stem=node("div","读取题面…","sequence-stem");
+        body.append(stem);
+        previews.push({row,stem,heading});
+      }
+      more.hidden=next===entries.length;
+      more.textContent="再看 "+Math.min(10,entries.length-next)+" 题（余 "+(entries.length-next)+" 题）";
+      if (!previews.length) return;
+      shelf.previews(previews.map(x=>x.row)).then(questions=>{
+        for (const {row,stem,heading} of previews) {
+          if (!stem.isConnected) continue;
+          const q=questions.get(row.uid);
+          const text=q.stem||row.plain;
+          row.caption=text.split("\n",1)[0];
+          const images=q.images.filter(im=>im.field==="stem");
+          stem.replaceChildren(localMath(text));
+          if (q.notes.length||stem.querySelector(".formula-error")) heading.append(node("small","请核对原题","warning-text"));
+          const parts=stem.firstElementChild;
+          const tall=parts.scrollHeight>parseFloat(getComputedStyle(parts).fontSize)*5.2;
+          if (images.length||tall) {
+            stem.classList.add("foldable");
+            const show=button(images.length?"看题图与全文":"展开全文",()=>{
+              const open=stem.classList.toggle("expanded");
+              show.textContent=open?"收起":images.length?"看题图与全文":"展开全文";
+              show.setAttribute("aria-expanded",String(open));
+              if (images.length) stem.replaceChildren(open?showPart(text,images,"stem"):localMath(text));
+            },"link sequence-open");
+            show.setAttribute("aria-expanded","false");heading.append(show);
+          }
+        }
+      }).catch(()=>{
+        for (const {stem} of previews) stem.textContent="暂时无法预览，请按原库编号核对.";
+      });
+    }
+    if (selection) selection.revealFirst=()=>{
+      const i=entries.findIndex(e=>selection.picked.has(e.row.revision));
+      if (i<0) return;
+      while (i>=next) append();
+      host.children[i].scrollIntoView({block:"nearest"});
+    };
+    append();
+  }
+  function updateBatch() {
+    const count=batch.picked.size,total=editing.length;
+    const hitOnly=count>0&&count===batch.hits.size&&[...batch.picked].every(id=>batch.hits.has(id));
+    $("batch-all").setAttribute("aria-pressed",String(count===total));
+    $("batch-hit").setAttribute("aria-pressed",String(hitOnly));
+    $("batch-total").textContent="已勾选 "+count+" / "+total+" 题";
+    $("apply-tag").disabled=!count;
+    $("apply-tag").textContent="追加到 "+count+" 题";
+    if (sourceMode) sourcePreview();
+    $("tag-error").hidden=true;
+  }
+  function chooseBatch(which) {
+    if (!batch) return;
+    batch.picked=new Set(which==="all"?editing.map(row=>row.revision):which==="hit"?batch.hits:[]);
+    for (const el of $("batch-rows").querySelectorAll("input")) el.checked=batch.picked.has(el.value);
+    updateBatch();
+    if (which==="hit") batch.revealFirst();
+  }
+  function setSourceForm(values,restore=false) {
+    restoreSource=restore;
+    for (const k of Sources.fields) $("source-"+k).value=values[k];
+    sourcePreview();
+  }
+  function prepareSource() {
+    const row=editing[0];
+    $("tags-title").textContent=batch?"批量补来源":"编辑来源";
+    $("source-edit-tools").hidden=!!batch;
+    $("source-original").textContent=batch?"只补勾选题的空栏，保留已有来源. 不确定的栏可以留空.":
+      (row.heading?"原题头　"+row.heading:"没有识别到题头来源.")+(sourceEdits().has(row.revision)?"　已按你的修改显示.":"");
+    const history=$("source-history"),prior=batch?[]:earlierSources(row);
+    history.replaceChildren();history.hidden=!prior.length;
+    if (prior.length) history.append(node("p","题面或答案有变化，下面是旧版的手动修改. 请核对，点保存后才会沿用."));
+    for (const edit of prior) {
+      const keys=Sources.fields.filter(k=>Object.hasOwn(edit,k));
+      const text=keys.map(k=>Sources.labels[k]+" "+(edit[k]||"（清空）")).join(" · ");
+      const line=node("div",text);
+      line.append(button("填入旧值",()=>{
+        for (const k of keys) $("source-"+k).value=edit[k];
+        restoreSource=false;sourcePreview();
+      },"link"));
+      history.append(line);
+    }
+    for (const k of Sources.fields) {
+      const known=unique(rows.map(r=>r.fields[k]).filter(Boolean));
+      $("known-"+k).replaceChildren(...known.sort((a,b)=>a.localeCompare(b,"zh-CN")).map(s=>new Option(s,s)));
+    }
+    setSourceForm(batch?Sources.blank():row.fields);
+  }
+  function sourcePreview() {
+    const apply=$("apply-tag"),preview=$("source-preview");
+    try {
+      const fields=Object.fromEntries(Sources.fields.map(k=>[k,Sources.clean($("source-"+k).value,k)]));
+      const target=batch?editing.filter(r=>batch.picked.has(r.revision)):editing;
+      const changes=[];
+      for (const row of target) {
+        const {next,changed}=Sources.changes(row,fields,!!batch,restoreSource);
+        if (changed) changes.push([row.revision,next]);
+      }
+      const n=changes.length;
+      apply.disabled=!n;
+      apply.textContent=batch?"补到 "+n+" 题":"保存来源";
+      preview.classList.remove("error");
+      preview.textContent=batch?(!Sources.has(fields)?"填写一栏就可以. 只在本机保存，不添加个人标签.":
+        "将补充 "+n+" 题，另有 "+(target.length-n)+" 题无需更改."):
+        "只更改本机记录，不改原题库，也不占用个人标签.";
+      return changes;
+    } catch(e) {apply.disabled=true;preview.textContent=e.message;preview.classList.add("error");return [];}
+  }
+  function saveSources() {
+    const changes=sourcePreview();
+    if (!changes.length) return;
+    for (const [id,fields] of changes) {
+      if (Object.keys(fields).length) {
+        const before=sourceEdits().get(id)?.origins||[];
+        const origins=unique([...before,...(byRevision.get(id)||[]).map(r=>r.origin).filter(Boolean)]);
+        sourceEdits().set(id,origins.length?{...fields,origins}:fields);
+      } else sourceEdits().delete(id);
+    }
+    $("tags-dialog").close();refreshMarks();
+    note("已更新 "+changes.length+" 道题的来源."+(shelf.practice?" 示例修改只在本页保留.":""));
+  }
+  function openTags(list,previous=false,question=null,editSource=false) {
+    if (!list.length||readBusy) return;
     editing=list;waiting=null;
-    const r=list[0],one=list.length===1;
-    locks=new Set(one?mark(r).tags:[]);
+    sourceMode=editSource;
+    $("source-form").hidden=!sourceMode;$("tag-fields").hidden=sourceMode;
+    const r=list[0],one=!!question,stem=$("tag-stem");
+    batch=null;locks=new Set(one?mark(r).tags:[]);
     tagPool=labelsFor(marked());
     if (previous) {
       waiting=earlier(r).map(k=>marked().get(k));
       if (!waiting.length) return;
     }
-    $("tags-title").textContent=previous?"原题有变化，核对旧标记":one?"编辑个人标签":"给 "+list.length+" 道题加标签";
-    $("tag-stem").textContent=one?r.plain.slice(0,115):"给选题篮中的题统一添加，保留每道题原有的标签.";
+    $("tags-title").textContent=previous?"原题有变化，核对旧标记":one?"编辑个人标签":"批量加标签";
+    $("tags-dialog").classList.toggle("batch-mode",!one);
+    $("batch-scope").hidden=one;stem.hidden=!one;stem.replaceChildren();
+    $("apply-tag").disabled=false;$("apply-tag").textContent="保存标签";
+    $("batch-rows").replaceChildren();
+    if (one) {
+      stem.append(node("div",r.book+" · #"+r.id,"hint"),showPart(question.stem||r.plain,question.images,"stem"));
+      if (question.notes.length||stem.querySelector(".formula-error"))
+        stem.append(node("p","预览中有需核对的内容，请对照 EE 原题.","warning-text"));
+    } else {
+      const matching=new Set(results.map(row=>row.revision));
+      const ids=list.map(row=>row.revision);
+      batch={picked:new Set(ids),hits:new Set(ids.filter(id=>matching.has(id)))};
+      $("batch-all").textContent="整个选题篮 · "+list.length+" 题";
+      const which=$("formula-bar").hidden?"当前命中":relatedTab?"相关公式":"文字命中";
+      $("batch-hit").textContent="仅"+which+" · "+batch.hits.size+" 题";
+      $("batch-hit").disabled=!batch.hits.size||batch.hits.size===list.length;
+      $("batch-hit").hidden=batch.hits.size===list.length;
+      showSequence($("batch-rows"),list.map(row=>({row,source:row.book,number:row.id})),batch);updateBatch();
+    }
     $("tag-text").value="";
     $("tag-tip").textContent=previous?"原记录标识相同，但题面或答案有变化. 请挑选要沿用的标记，再点保存.":
-      "回车添加，也可以用逗号分隔多个标签. 点 × 移除，保存后生效.";
+      one?"回车添加，也可以用逗号分隔多个标签. 点 × 移除，保存后生效.":"只给勾选的题追加，保留已有标签和选题篮顺序. 多个词用逗号分隔.";
     $("tag-prior-star").hidden=!waiting?.some(m=>m.star);$("prior-star").checked=false;
-    $("tag-error").hidden=true;showChoices();$("tags-dialog").showModal();$("tag-text").focus();
+    $("tag-error").hidden=true;
+    if (sourceMode) prepareSource();else showChoices();
+    $("tags-dialog").showModal();
+    $("tags-dialog").querySelector(".dbody").scrollTop=0;
+    if (one||!matchMedia("(max-width: 640px)").matches) $(sourceMode?"source-period":"tag-text").focus({preventScroll:true});
   }
   function enterTags(e) {
     if (e.key!=="Enter"||e.isComposing||e.keyCode===229) return;
@@ -426,16 +800,19 @@ const picker=(()=>{
     } catch(e) {$("tag-error").hidden=false;$("tag-error").textContent=e.message;}
   }
   function applyTags() {
+    if (sourceMode) return saveSources();
     try {
       const labels=familiar([...locks,...splitTags($("tag-text").value)],tagPool);
-      const changes=editing.map(row=>{
+      const target=batch?editing.filter(row=>batch.picked.has(row.revision)):editing;
+      if (!target.length) throw Error("请勾选要加标签的题.");
+      const changes=target.map(row=>{
         const before=mark(row);
-        const tags=editing.length===1?labels:uniqueTags([...before.tags,...labels]);
+        const tags=batch?uniqueTags([...before.tags,...labels]):labels;
         if (tags.length>80) throw Error("每题最多 80 个标签，请减少数量.");
         return [row,{...before,tags,reviewed:waiting?unique([...(before.reviewed||[]),...earlier(row)]):before.reviewed,
           star:before.star||(!!waiting&&$("prior-star").checked)}];
       });
-      if (editing.length>1&&!labels.length) throw Error("请填写或点选标签.");
+      if (batch&&!labels.length) throw Error("请填写或点选标签.");
       for (const [row,m] of changes) setMark(row,m);
       $("tags-dialog").close();refreshMarks();
       note("已更新 "+changes.length+" 道题的个人标记."+(shelf.practice?" 示例标记只在本页试用.":""));
@@ -458,66 +835,91 @@ const picker=(()=>{
   function applyRename() {
     const change=previewRename();
     if (!change) return;
-    download(backup(personal,lists),"EE标签修改前-"+shortDate()+".json","application/json");
+    download(backup(personal,lists,corrections),"EE标签修改前-"+shortDate()+".json","application/json");
     personal=change.next;
     if (!shelf.practice&&activeTags.delete(change.from)) activeTags.add(change.to);
     if (shelf.practice) persistReal();else refreshMarks();
     manage();$("marks-state").textContent="已更新 "+change.changed+" 道题的标签，其他标签和收藏已保留.";
   }
   const myLists=()=>shelf.practice?practiceLists:lists;
-  function showLists(edit=false) {
-    const modal=$("lists-dialog");
-    if (!modal.open) {
+  let resume=null;
+  function showResume() {
+    const canResume=shelf.practice&&lists.size>0;
+    $("resume-lists").hidden=!canResume;
+    $("example-text").hidden=canResume;
+    $("resume-lists").textContent="继续备课 · "+lists.size+" 份个人题单";
+  }
+  function resumeList(name,files) {
+    resume={name,files,draft:$("list-name").value,practice:shelf.practice};
+    $("lists-dialog").close();openFileWindow();
+  }
+  function backToList(target,line="",failed=false) {
+    showLists(false,target.name);
+    if (target.practice===shelf.practice) $("list-name").value=target.draft;
+    const state=$("list-load-state");
+    state.textContent=line;state.hidden=!line;state.classList.toggle("error",failed);
+  }
+  function showLists(edit=false,focusName="") {
+    const modal=$("lists-dialog"),firstOpen=!modal.open;
+    if (firstOpen) {
       $("list-name").value="";$("list-notice").textContent="";
-      modal.showModal();
+      $("list-load-state").hidden=true;
     }
     const host=$("list-recent"),saved=myLists();
     host.replaceChildren();
     $("list-compose").hidden=!basket.size;
-    $("keep-list").disabled=false;
-    $("list-label").textContent="按当前选题篮的顺序保存 "+basket.size+" 题";
-    $("lists-title").textContent=shelf.practice?"示例题单":"我的题单";
-    $("lists-info").textContent=shelf.practice?"示例题单只在本页试用. 打开自己的题库后，就能保存和恢复个人题单.":
-      "题单记住选题顺序，不复制题目. 下次先打开对应题库，再把题单放进选题篮. 换电脑时请一并带上原题库和个人备份.";
-    $("list-empty").hidden=!!saved.size||shelf.practice&&!!lists.size;
-    if (shelf.practice&&lists.size) {
-      const savedBox=node("div",null,"soft-box");
-      savedBox.append(node("h3","已保存 "+lists.size+" 份个人题单"));
-      for (const [name,items] of [...lists].reverse()) savedBox.append(node("p",name+"（"+items.length+" 题）　需要 "+unique(items.map(r=>r.source+".qdb")).join("、"),"hint"));
-      savedBox.append(button("打开题库来使用",()=>{modal.close();openFileWindow();},"link"));
-      host.append(savedBox);$("lists-title").textContent="我的题单";
-    }
-    const visibleOrigins=new Set(rows.map(r=>r.origin).filter(Boolean));
-    for (const [name,items] of [...saved].reverse()) {
+    $("list-label").textContent="按当前"+(shelf.practice?"示例":"")+"选题篮的顺序保存 "+basket.size+" 题";
+    const showPersonal=shelf.practice&&lists.size>0;
+    $("lists-title").textContent=shelf.practice&&!showPersonal?"示例题单":"我的题单";
+    $("lists-info").textContent=showPersonal?"当前显示示例题. 打开题单对应的 .qdb 文件后，就能预览个人题目.":
+      shelf.practice?"示例题单只在本次打开时保留. 打开自己的题库后，就能保存个人题单.":
+      "题单保存顺序和来源，题目从原库读取. 换电脑或浏览器时，请带上原题库和个人备份.";
+    $("list-empty").hidden=!!saved.size||showPersonal;
+    $("list-empty").textContent=basket.size?"还没有题单. 在上面填写名称就能保存.":"还没有题单. 先选几道题，排好顺序，再点「存为题单」.";
+    const origins=new Set(rows.map(r=>r.origin).filter(Boolean));
+    const opened=new Set(rows.map(r=>r.fileBase));
+    function render(name,items,offline) {
+      const entries=offline?resolveList(items,new Map(),new Set(),new Set()):resolveList(items,byRevision,origins,opened);
+      const missing=[],matches=[];
+      entries.forEach(({row},i)=>row?matches.push(row):missing.push(i+1));
+      const needed=unique(missing.map(n=>items[n-1].source+".qdb"));
       const box=node("section",null,"list-block"),head=node("div",null,"list-line"),tools=node("div",null,"list-tools");
-      const matches=[],missing=[];
-      items.forEach((item,i)=>{
-        const possible=byRevision.get(item.revision)||[];
-        const same=possible.find(r=>r.fileBase===item.source&&r.id===item.number)||possible[0];
-        if (same) matches.push(same);
-        else missing.push("第 "+(i+1)+" 题　"+item.source+" #"+item.number+"　"+(visibleOrigins.has(item.origin)?"原题有变化":"未找到原题"));
-      });
-      head.append(node("h3",name),node("small",missing.length?"已找到 "+matches.length+" / "+items.length+" 题":items.length+" 题"));
-      box.append(head);
+      const label=missing.length&&!offline?"已找到 "+matches.length+" / "+items.length+" 题":items.length+" 题";
+      head.append(node("h3",name),node("small",label));box.append(head);
       if (missing.length) {
-        const detail=node("details"),list=node("ol");detail.open=true;
-        detail.append(node("summary",missing.length+" 题未匹配，点开查看来源"));
-        for (const line of missing) list.append(node("li",line));
-        detail.append(list);box.append(detail);
+        const positions=missing.length===items.length?"全部 "+items.length+" 题":"第 "+missing.slice(0,8).join("、")+(missing.length>8?" 等":"")+" 题";
+        if (!offline) box.append(node("p",positions+"尚未匹配，保留原顺序.","list-warning"));
+        box.append(node("p",(offline?"对应题库":"需要核对")+"　"+needed.join("、"),"list-files"));
       }
-      const load=button(missing.length?"只放入已找到的 "+matches.length+" 题":"放入选题篮",()=>{
-        if (basket.size&&!confirm("用「"+name+"」的 "+matches.length+" 题替换当前选题篮？未保存的选择和顺序会丢失.")) return;
-        basket.clear();for (const r of matches) basket.set(r.revision,r);
-        basketChange();modal.close();note("已按「"+name+"」的顺序放入 "+matches.length+" 道题.");
-      },"muted");
-      load.disabled=!matches.length;tools.append(load);
-      if (basket.size) tools.append(button("更新为当前选题",()=>keepList(name),"link"));
-      tools.append(button("删除",()=>{
-        if (!confirm("删除题单「"+name+"」？原题、其他题单和个人标记都会保留.")) return;
-        saved.delete(name);persist();showLists();$("list-notice").textContent="";
-      },"link remove-list"));
+      const detail=node("details",null,"list-details"),seq=node("div",null,"sequence");
+      detail.append(node("summary",offline?"查看顺序和原库编号":"查看题面和顺序"),seq);
+      detail.ontoggle=()=>{if (detail.open&&!seq.childElementCount) showSequence(seq,entries);};
+      detail.open=focusName?focusName===name&&(!showPersonal||offline):!offline&&saved.size===1;
+      box.append(detail);
+      if (missing.length) tools.append(button(offline?"打开对应题库":"补开题库",()=>resumeList(name,needed),"list-reopen quiet","folder"));
+      if (!offline) {
+        if (matches.length) tools.append(button(missing.length?"只放入已找到的 "+matches.length+" 题":"放入选题篮",()=>{
+          if (basket.size&&!confirm("用「"+name+"」的 "+matches.length+" 题替换当前选题篮？未保存的选择和顺序会丢失.")) return;
+          basket.clear();for (const r of matches) basket.set(r.revision,r);
+          basketChange();modal.close();note("已按「"+name+"」的顺序放入 "+matches.length+" 道题.");
+        },"muted"));
+        if (basket.size) tools.append(button("更新为当前选题",()=>keepList(name),"link"));
+        tools.append(button("删除",()=>{
+          if (!confirm("删除题单「"+name+"」？原题、其他题单和个人标记都会保留.")) return;
+          saved.delete(name);persist();showLists();$("list-notice").textContent="";
+        },"link remove-list"));
+      }
       box.append(tools);host.append(box);
     }
+    function renderGroup(group,offline) {
+      if (focusName&&group.has(focusName)) render(focusName,group.get(focusName),offline);
+      for (const [name,items] of [...group].reverse()) if (name!==focusName) render(name,items,offline);
+    }
+    if (showPersonal) renderGroup(lists,true);
+    if (showPersonal&&saved.size) host.append(node("h3","以下为本次示例题单","hint"));
+    renderGroup(saved,false);
+    if (firstOpen) modal.showModal();
+    modal.querySelector(".dbody").scrollTop=0;
     if (edit&&basket.size) $("list-name").focus();
   }
   function keepList(update) {
@@ -525,25 +927,29 @@ const picker=(()=>{
     const info=$("list-notice");info.className="error";
     if (!name||!basket.size) {info.textContent="请填入题单名称.";return;}
     if (saved.size>=3000&&!saved.has(name)) {info.textContent="最多保留 3000 份题单，请先整理.";return;}
-    if (saved.has(name)&&!confirm("题单「"+name+"」已有 "+saved.get(name).length+" 题. 确认用选题篮中的 "+basket.size+" 题和当前顺序更新？")) return;
+    if (saved.has(name)) {
+      const prior=saved.get(name),missing=prior.filter(r=>!byRevision.has(r.revision)).length;
+      const warning=missing?" 其中 "+missing+" 道尚未匹配的题将从题单移除.":"";
+      if (!confirm("题单「"+name+"」已有 "+prior.length+" 题."+warning+" 确认用选题篮中的 "+basket.size+" 题和当前顺序更新？")) return;
+    }
     saved.delete(name);saved.set(name,[...basket.values()].map(r=>({
       revision:r.revision,origin:r.origin,source:r.fileBase.replace(/[\\/\x00-\x1f]/g," ").slice(0,256),number:r.id,
     })));
     info.className="";info.textContent="已保存「"+name+"」. "+(shelf.practice?"示例只在本次打开时保留.":"");
-    $("list-name").value="";showLists();
+    $("list-name").value="";showLists(false,name);
     persist().then(()=>{if (!shelf.practice&&!stored) {info.className="error";info.textContent="本机写入失败，请立刻导出个人备份."; }});
   }
   function manage() {
     const values=[...personal.values()];
     $("marks-summary").textContent=values.filter(m=>m.star||m.tags.length).length+" 道已标记　·　"+new Set(values.flatMap(m=>m.tags)).size+" 个标签　·　"+
-      values.filter(m=>m.star).length+" 道收藏　·　"+lists.size+" 份题单";
+      values.filter(m=>m.star).length+" 道收藏　·　"+lists.size+" 份题单"+(corrections.size?"　·　"+corrections.size+" 道手动来源":"");
     $("marks-state").textContent=shelf.practice?"这里管理的是个人资料. 示例的修改只在本页试用，不写入备份.":
       stored?"本机保存开启，建议定期备份.":"浏览器存储不可用，请导出以保留修改.";
     const names=labelsFor(personal);
     $("rename-tool").hidden=!names.length;$("rename-tool").open=false;
     $("rename-old").replaceChildren(...names.map(t=>new Option(t,t)));
     $("rename-new").value="";previewRename();
-    $("save-tags").disabled=!personal.size&&!lists.size;
+    $("save-tags").disabled=!personal.size&&!lists.size&&!corrections.size;
     $("restore-preview").hidden=true;proposed=null;
     if (!$("manage-dialog").open) $("manage-dialog").showModal();
   }
@@ -553,16 +959,18 @@ const picker=(()=>{
     $("restore-preview").hidden=false;$("rename-tool").hidden=true;
     try {
       if (file.size>24*1024*1024) throw Error("备份超过 24 MB，请核对所选文件.");
-      const {marks:incoming,lists:others}=parseLibrary(await file.text());
-      if (!incoming.size&&!others.size) throw Error("备份里没有个人标记或题单.");
+      const {marks:incoming,lists:others,corrections:imported}=parseLibrary(await file.text());
+      if (!incoming.size&&!others.size&&!imported.size) throw Error("备份里没有标记、题单或来源修改.");
       const next=new Map(personal);
       let match=0;
       for (const [id,m] of incoming) {
         if (!shelf.practice&&byRevision.has(id)) match++;
         next.set(id,mergeMark(next.get(id)||blankMark(),m));
       }
-      proposed={marks:next,lists:combineLists(lists,others)};
+      const edits=Sources.mergeEdits(corrections,imported);
+      proposed={marks:next,lists:combineLists(lists,others),corrections:edits.map};
       el.textContent="备份有 "+incoming.size+" 道标记，当前题库匹配 "+match+" 道. 其余标记保留到打开对应题库时使用. 已有标签与收藏不会被删除. 将新增 "+(proposed.lists.size-lists.size)+" 份题单，内容不同的同名题单会另存.";
+      if (imported.size) el.textContent+=" 将合并 "+edits.added+" 道题的来源."+(edits.conflicts?" "+edits.conflicts+" 道题存在不同的手动来源，同栏保留本机值.":"");
       el.classList.remove("error");$("confirm-restore").disabled=false;
     } catch(e) {proposed=null;el.classList.add("error");el.textContent=e.message;$("confirm-restore").disabled=true;}
   }
@@ -583,7 +991,7 @@ const picker=(()=>{
     const sources=new Set(items.map(r=>r.bank)).size;
     $("send-total").textContent=items.length+" 道题，来自 "+sources+" 个题库";
     $("transfer-name").value=(shelf.practice?"示例选题":"EE选题篮")+"-"+shortDate();
-    $("raw-tip").textContent=n?conflicts.join("；")+" . 可移除相关题后重新生成，或下载位置清单.":
+    $("raw-tip").textContent=n?conflicts.join("、")+". 可移除相关题后重新生成，或下载位置清单.":
       "按篮中顺序生成独立的 .qdb，直接复制原题和答案数据，网页预览不参与转换.";
     $("raw-tip").classList.toggle("error",!!n);
     $("export-state").textContent="";$("save-bank").disabled=!!n;$("send-dialog").showModal();
@@ -624,6 +1032,7 @@ const picker=(()=>{
   async function loadFiles(files) {
     if (readBusy||!files.length) return;
     if (shelf.practice&&basket.size&&!confirm("打开自己的题库将清空示例选题篮. 继续？")) return;
+    const target=resume;resume=null;
     $("load-dialog").close();
     if ($("drawer").open) $("drawer").close();
     readBusy=true;version++;$("open").disabled=$("ai-open").disabled=$("lists").disabled=true;
@@ -641,6 +1050,7 @@ const picker=(()=>{
     finally {
       readBusy=false;$("open").disabled=$("ai-open").disabled=$("lists").disabled=false;$("select-files").disabled=false;$("results").inert=$("sidebar").inert=false;
       renderBasket();status(line,failed,skips);
+      if (target) backToList(target,skips.length?line+" "+skips[0]:line,failed);
     }
   }
   async function readFolder(existing=false) {
@@ -673,6 +1083,8 @@ const picker=(()=>{
     }
   }
   function openFileWindow() {
+    $("required-books").hidden=!resume;
+    $("required-books").textContent=resume?"「"+resume.name+"」需要核对 "+resume.files.join("、"):"";
     $("remember-label").hidden=!window.showDirectoryPicker;
     $("reopen-box").hidden=!directoryHandle;
     if (directoryHandle) $("reopen").textContent="重新打开「"+directoryHandle.name+"」";
@@ -683,13 +1095,17 @@ const picker=(()=>{
   async function start() {
     for (const id of ["guide-block","guide-help"]) $(id).append($("guide-steps").content.cloneNode(true));
     for (const b of document.querySelectorAll("[data-close]")) b.onclick=()=>b.closest("dialog").close();
-    $("drawer").onclose=closeDrawer;
+    bindPictures();$("drawer").onclose=closeDrawer;
     $("mobile-filter").onclick=()=>openDrawer("sidebar","筛选题目");
     $("view-basket").onclick=()=>openDrawer("basket","选题篮");
     const narrow=matchMedia("(max-width: 640px)"),fullHint=$("search").placeholder;
     const adjustHint=()=>{$("search").placeholder=narrow.matches?"搜题面、目录或标签":fullHint;};
     adjustHint();narrow.addEventListener("change",adjustHint);
     $("open").onclick=openFileWindow;
+    $("load-dialog").onclose=()=>{
+      if (!resume||readBusy) return;
+      const target=resume;resume=null;backToList(target);
+    };
     $("select-files").onclick=$("files-path").onclick=()=>$("files").click();
     $("folder-path").onclick=()=>readFolder();
     $("reopen").onclick=()=>readFolder(true);
@@ -714,31 +1130,44 @@ const picker=(()=>{
       basket.clear();basketChange();
     };
     $("directory").onchange=()=>{$("directory").title=$("directory").selectedOptions[0].text;filter();};
+    $("text-tab").onclick=()=>{relatedTab=false;filter();};
+    $("formula-tab").onclick=()=>{relatedTab=true;filter();};
     $("clear-filters").onclick=resetFilters;
+    $("source-toggle").onclick=()=>{$("source-panel").hidden=!$("source-panel").hidden;renderSourcePanel();};
+    $("clear-source").onclick=()=>{clearSources();filter();};
     $("clear-tags").onclick=()=>{activeTags.clear();renderNav();filter();};
     $("search").oninput=e=>{clearTimeout(timer);if (!e.isComposing) timer=setTimeout(()=>filter(),140);};
     $("search").oncompositionend=()=>{clearTimeout(timer);timer=setTimeout(()=>filter(),100);};
     $("answers").onchange=()=>{for (const d of document.querySelectorAll("#results details")) d.open=$("answers").checked;};
     for (const [id,delta] of [["prev",-1],["next",1]]) $(id).onclick=()=>{page+=delta;filter(false);window.scrollTo(0,0);};
-    $("batch").onclick=()=>openTags([...basket.values()]);
+    for (const id of ["batch","batch-source"]) $(id).onclick=()=>{
+      if (timer) filter(false);
+      openTags([...basket.values()],false,null,id==="batch-source");
+    };
+    for (const k of Sources.fields) $("source-"+k).oninput=sourcePreview;
+    $("source-auto").onclick=()=>setSourceForm(editing[0].inferred,true);
+    $("source-empty").onclick=()=>setSourceForm(Sources.blank());
+    $("batch-none").onclick=()=>chooseBatch("none");
+    $("batch-all").onclick=()=>chooseBatch("all");
+    $("batch-hit").onclick=()=>chooseBatch("hit");
     $("apply-tag").onclick=applyTags;
     $("tag-text").onkeydown=enterTags;
     $("tag-text").oninput=showChoices;
-    $("tag-search").oninput=()=>renderFacets(scope==="untagged"?rows:results);
+    $("tag-search").oninput=()=>renderFacets(scope==="untagged"?selectableTags:results);
     $("rename-go").onclick=applyRename;
     $("rename-old").onchange=$("rename-new").oninput=previewRename;
     $("manage").onclick=manage;
     $("save-list").onclick=()=>showLists(true);
-    $("lists").onclick=()=>showLists();
+    $("resume-lists").onclick=$("lists").onclick=()=>showLists();
     $("keep-list").onclick=()=>keepList();
     $("list-name").onkeydown=e=>{if (e.key==="Enter"&&!e.isComposing) keepList();};
     $("list-backup").onclick=()=>{$("lists-dialog").close();manage();};
     $("import-tags").onclick=()=>$("tags-file").click();
     $("tags-file").onchange=e=>{const f=e.target.files[0];e.target.value="";restore(f);};
-    $("save-tags").onclick=()=>download(backup(personal,lists),"EE个人备份-"+shortDate()+".json","application/json");
+    $("save-tags").onclick=()=>download(backup(personal,lists,corrections),"EE个人备份-"+shortDate()+".json","application/json");
     $("confirm-restore").onclick=()=>{
       if (!proposed) return;
-      personal=proposed.marks;lists=proposed.lists;manage();index();
+      personal=proposed.marks;lists=proposed.lists;corrections=proposed.corrections;manage();index();showResume();
       if (shelf.practice) persistReal();else refreshMarks();
       $("marks-state").textContent="已合并备份. 加载对应题库后可查看标记.";
     };
@@ -754,7 +1183,7 @@ const picker=(()=>{
       }
     });
     window.addEventListener("beforeunload",e=>{
-      if (assistant?.busy()||persisting||!stored&&(personal.size||lists.size)||exporting||basket.size&&!shelf.practice) {e.preventDefault();e.returnValue="";}
+      if (assistant?.busy()||persisting||!stored&&(personal.size||lists.size||corrections.size)||exporting||basket.size&&!shelf.practice) {e.preventDefault();e.returnValue="";}
     });
     window.addEventListener("dragover",e=>{if (e.dataTransfer.types.includes("Files")) e.preventDefault();});
     window.addEventListener("drop",e=>{
@@ -763,7 +1192,7 @@ const picker=(()=>{
       if (e.dataTransfer.files.length) loadFiles([...e.dataTransfer.files]);
     });
     assistant=makeAssistant({
-      shelf,store,mark,earlier,known:()=>labelsFor(marked()),dataRows:()=>rows,filtered:()=>results,note,button,
+      shelf,store,mark,earlier,viewPictures,showPart,known:()=>labelsFor(marked()),dataRows:()=>rows,filtered:()=>results,note,button,
       applyPlan(plan) {
         planFilter=plan;$("search").value="";filter();window.scrollTo(0,0);
       },
@@ -777,6 +1206,7 @@ const picker=(()=>{
     try {
       const last=await store.get("marks");
       if (last) {const saved=parseLibrary(last);personal=saved.marks;lists=saved.lists;}
+      corrections=Sources.parseEdits(await store.get("source-edits"));
     } catch {canWrite=false;stored=false;}
     try {directoryHandle=await store.get("directory");} catch {directoryHandle=null;}
     index();resetFilters();renderBasket();await assistant.restore();

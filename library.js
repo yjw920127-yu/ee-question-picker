@@ -72,7 +72,7 @@ function parseLibrary(txt) {
       lists.set(l.name,l.items.map(({revision,origin,source,number})=>({revision,origin,source,number})));
     }
   }
-  return {marks:map,lists};
+  return {marks:map,lists,corrections:Sources.parseEdits(file.sourceEdits)};
 }
 function combineLists(local,additional) {
   const next=new Map(local);
@@ -87,12 +87,24 @@ function combineLists(local,additional) {
   if (next.size>3000) throw Error("合并后超过 3000 份题单，建议先整理.");
   return next;
 }
-function backup(map,lists=new Map()) {
-  return JSON.stringify({format:"ee-picker.tags",version:2,lists:[...lists].map(([name,items])=>({name,items})),
+// A source and a number help locate a missing item. They never prove identity.
+function resolveList(items,byRevision,origins,opened) {
+  return items.map(({source,number,revision,origin})=>{
+    const options=byRevision.get(revision)||[];
+    const row=options.find(r=>r.fileBase===source&&r.id===number)||
+      options.find(r=>origin&&r.origin===origin)||options[0];
+    if (row) return {row,source,number};
+    const missing=origin&&origins.has(origin)?"原题或答案有变化，请核对旧版.":
+      opened.has(source)?"已打开同名题库，未找到原题.":"请打开 "+source+".qdb";
+    return {row:null,source,number,missing};
+  });
+}
+function backup(map,lists=new Map(),corrections=new Map()) {
+  return JSON.stringify({format:"ee-picker.tags",version:2,...(corrections.size?{sourceEdits:Sources.listEdits(corrections)}:{}),lists:[...lists].map(([name,items])=>({name,items})),
     entries:[...map].map(([revision,m])=>({revision,star:m.star,tags:m.tags,origins:m.origins,reviewed:m.reviewed||[]}))},null,2);
 }
-// Only teacher-entered tags and content fingerprints go into local storage.
-// The optional directory handle is requested and persisted separately.
+// Keep teacher corrections separate on disk so that opening an older
+// picker cannot accidentally discard them while updating a tag.
 function makeStore() {
   let db, writes=Promise.resolve();
   function open() {
@@ -114,8 +126,11 @@ function makeStore() {
   }
   return {
     get:key=>request("readonly",s=>s.get(key)),
-    put(key,data) {
-      const next=writes.then(()=>request("readwrite",s=>s.put(data,key)));
+    put(key,data,edits) {
+      const next=writes.then(()=>request("readwrite",s=>{
+        if (edits!==undefined) s.put(edits,"source-edits");
+        return s.put(data,key);
+      }));
       writes=next.catch(()=>{});return next;
     },
     remove:key=>request("readwrite",s=>s.delete(key)),
@@ -130,10 +145,68 @@ function bookInfo(file) {
   const label=parts.length?basename+" · "+parts.at(-1):basename;
   return {basename,label,slot:normalize([...parts,file.name].join("/"))};
 }
+// Formula evidence is for discovery only. It never becomes a personal tag.
+const formulaTerms=new Map();
+for (const [code,caption,terms] of [
+  ["vector","向量箭头",["向量","平面向量","空间向量","向量箭头","矢量","\\vec","\\overrightarrow"]],
+  ["dot","向量点乘",["数量积","点积","内积","向量点乘","向量数量积","向量的数量积"]],
+  ["perp","垂直符号 ⊥",["垂直","垂直关系","正交","⊥","\\perp"]],
+  ["parallel","平行符号 ∥",["平行","平行关系","∥","\\parallel"]],
+  ["intersect","交集符号 ∩",["交集","交运算","∩","\\cap"]],
+  ["union","并集符号 ∪",["并集","并运算","∪","\\cup"]],
+  ["subset","包含关系",["子集","包含关系","\\subset","\\subseteq"]],
+  ["empty","空集符号 ∅",["空集","∅","\\emptyset","\\varnothing"]],
+  ["sin","正弦 sin",["正弦","正弦函数","\\sin"]],
+  ["cos","余弦 cos",["余弦","余弦函数","\\cos"]],
+  ["tan","正切 tan",["正切","正切函数","\\tan"]],
+  ["log","对数记号",["对数","对数函数","\\log","\\ln","\\lg"]],
+  ["root","根号",["根式","根号","\\sqrt","√"]],
+]) {
+  for (const term of terms) formulaTerms.set(term,{code,caption});
+}
+function notation(row) {
+  const hints=new Set(row.signals||[]);
+  const plain=normalize(row.plain);
+  for (const [symbol,id] of [["⊥","perp"],["∥","parallel"],["∩","intersect"],["∪","union"],["∅","empty"]])
+    if (plain.includes(symbol)) hints.add(id);
+  // Some plain indexes drop the backslash but keep the TeX command.
+  for (const [word,id] of [["perp","perp"],["parallel","parallel"],["cap","intersect"],["cup","union"],
+      ["subset(?:eq)?","subset"],["(?:varnothing|emptyset)","empty"]])
+    if (new RegExp("(?:^|[^a-z])"+word+"(?![a-z])").test(row.plain)) hints.add(id);
+  if (/[⊂⊃⊆⊇⊊⊋]/.test(plain)) hints.add("subset");
+  for (const name of ["sin","cos","tan"]) if (plain.includes(name)) hints.add(name);
+  if (/(?:log|lg|ln)/.test(plain)) hints.add("log");
+  if (/√|sqrt/.test(plain)) hints.add("root");
+  return hints;
+}
+function formulaReason(term,row) {
+  const hint=formulaTerms.get(term);
+  if (hint&&row.notation?.has(hint.code)) return hint.caption;
+  if (term==="三角函数"&&row.notation) {
+    const names=["sin","cos","tan"].filter(code=>row.notation.has(code));
+    if (names.length) return "三角函数 "+names.join("、");
+  }
+  return "";
+}
+function matchTerms(row,tags,terms) {
+  const own=normalize(tags.join(" "));
+  const inBody=t=>row.plainKey.includes(t),inPath=t=>row.pathKey.includes(t),inTags=t=>own.includes(t);
+  const inSource=t=>row.sourceKey?.includes(t);
+  const symbols=[];
+  for (const t of terms) {
+    if (inBody(t)||inPath(t)||inTags(t)||inSource(t)||row.numberKey===t||"#"+row.numberKey===t) continue;
+    const reason=formulaReason(t,row);
+    if (!reason) return null;
+    symbols.push(reason);
+  }
+  const kind=symbols.length?"formula":terms.every(inBody)?"plain":terms.every(inSource)?"source":terms.every(inPath)?"folder":terms.every(inTags)?"tag":"mix";
+  return {kind,symbols:unique(symbols)};
+}
+
 function rowFrom(r,book) {
   const path=r.directory.replace(/\0/g,"").trim();
   const full=r.plain.replace(/\0/g,"").trim();
-  return {...r,book:book.label,fileBase:book.basename||book.label,bank:book.id,uid:book.id+"/"+r.id,directory:path,plain:full,
+  return {...r,notation:notation(r),book:book.label,fileBase:book.basename||book.label,bank:book.id,uid:book.id+"/"+r.id,directory:path,plain:full,
     plainKey:normalize(full),pathKey:normalize(book.label+" "+path),numberKey:normalize(r.id)};
 }
 function makeShelf() {

@@ -14,7 +14,7 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE / "vendor"
 EXPECTED = "9a52704e0ae5b07aaacb8e4fed9f1658e8024694a078695ea45ac79dee4cefcb"
-LIBRARY = ("wsd.py", "wsd_write.py", "eq2latex.py", "preview.py", "ee_local.py")
+LIBRARY = ("wsd.py", "wsd_write.py", "eq2latex.py", "preview.py", "ee_local.py", "embedded_image.py", "embedded_gdi.py", "native_drawing.py")
 
 
 def b64(data):
@@ -57,7 +57,8 @@ def make(runtime):
     if num<10 or "url(fonts/" in css:
         raise ValueError("Missing fonts")
     css+="\n"+read(HERE/"picker.css")
-    app=read(HERE/"picker.html")+read(HERE/"assistant.html")
+    page=read(HERE/"picker.html").replace("<!-- TEACHER_HELP -->",read(HERE/"teacher-help.html"))
+    app=page+read(HERE/"assistant.html")
     worker=read(ASSETS/"fflate.min.js")+"\n"+read(HERE/"worker.js")
     sys.path[:0]=[str(HERE),str(HERE/"lib")]
     import bridge
@@ -74,7 +75,7 @@ def make(runtime):
         "const packedWorkerScript="+json.dumps(worker,ensure_ascii=False)+";",
         "const practiceRows="+json.dumps(rows,ensure_ascii=False,separators=(",",":"))+";",
         "const practiceData="+json.dumps(b64(demo_db))+";",
-        read(HERE/"runtime.js"),read(HERE/"render.js"),read(HERE/"library.js"),read(HERE/"assistant.js"),read(HERE/"assistant-panel.js"),read(HERE/"picker.js"),
+        read(HERE/"runtime.js"),read(HERE/"render.js"),read(HERE/"sources.js"),read(HERE/"library.js"),read(HERE/"assistant.js"),read(HERE/"assistant-panel.js"),read(HERE/"picker.js"),
     ])]
     scripts=[re.sub(r"</script",r"<\\/script",s,flags=re.I).replace("\r\n","\n").replace("\r","\n") for s in scripts]
     policy=("default-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src https:; "

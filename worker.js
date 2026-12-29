@@ -59,8 +59,7 @@ self.onmessage = async ({data:{ticket, request, runtimeBytes, data}}) => {
     if (data && !result.ok) py.FS.unlink(request.path);
     self.postMessage({ticket,...result});
   } catch {
-    if (!ready) runtime = null;
-    self.postMessage({ticket,ok:false,error:ready ?
+    self.postMessage({ticket,ok:false,fatal:!ready,error:ready ?
       "读取或回送失败，请检查来源题库." :
       "本地 EE 组件未能启动，请用新版 Chrome 或 Edge 打开完整的 HTML."});
   }

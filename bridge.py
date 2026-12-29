@@ -61,6 +61,32 @@ def clean_key(raw):
     return value.decode("ascii")
 
 
+# The plain index in EE can reduce an arrowed AB to "(AB)" or omit a
+# one-letter vector altogether. The byte markers only shortlist candidates.
+# Confirm against decoded math in the question, never the answer or a bitmap.
+_VECTOR_CANDIDATE = re.compile(rb"\x14\x00..[\x11\x21]\x40|\x22\x00..\x01\x00..\x29\xf0", re.S)
+_VECTOR = re.compile(r"\\(?:vec|overrightarrow)\s*\{")
+_SCALAR_PAIR = re.compile(
+    r"\\(?:vec|overrightarrow)\s*\{(?:[^{}]|\{[^{}]*\})+\}"
+    r"(?:_\{[^{}]*\})?(?:\s|\\right|[)\]])*\\cdot\b(?:\s|\\left|[(\[])*"
+    r"(?:[-+]?\d*\s*)?\\(?:vec|overrightarrow)\s*\{"
+)
+
+
+def vector_signals(theme):
+    """Return only a compact indication of verified stem notation."""
+    if not _VECTOR_CANDIDATE.search(theme):
+        return []
+    # The search hints are optional. A failed preview must not hide a whole bank.
+    try:
+        stem = ee.read_one(("", theme, None))["stem"]
+    except Exception:
+        return []
+    if not _VECTOR.search(stem):
+        return []
+    return ["vector", "dot"] if _SCALAR_PAIR.search(stem) else ["vector"]
+
+
 def catalogue(path):
     rows = ee.catalogue(path)
     with ee.connection(path) as db:
@@ -80,7 +106,8 @@ def catalogue(path):
             compatible = (key and i not in extra and theme[:4]==b"\x37\x08\x00\x02" and
                           (not answer or answer[:4]==b"\x37\x08\x00\x02"))
             r.update(revision=fingerprint, origin=key, compatible=bool(compatible),
-                     hasAnswer=bool(answer), size=len(theme)+len(answer))
+                     hasAnswer=bool(answer), size=len(theme)+len(answer), signals=vector_signals(theme),
+                     heading=ee.source_heading(theme, r["plain"]))
     return rows
 
 

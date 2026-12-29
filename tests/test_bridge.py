@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from contextlib import closing
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +39,98 @@ class TestBridge(unittest.TestCase):
         self.assertTrue(all(not q["notes"] for q in by_id.values()))
         with self.assertRaises(ee.ImportIssue):
             bridge.previews(SAMPLE, ["4", "20"])
+
+    def test_source_heading_uses_the_first_paragraph(self):
+        self.assertTrue(all(r["heading"] == "" for r in self.items))
+        with ee.connection(SAMPLE) as db:
+            plain, theme = db.execute("SELECT plain,theme FROM db_bank WHERE id=6").fetchone()
+        # Swap equal-length text in memory so all EE styles and object offsets stay valid.
+        heading = "（青禾中学）"
+        original = "已知单位向量".encode("utf-16le")
+        self.assertEqual(theme.count(original), 1)
+        amended = theme.replace(original, heading.encode("utf-16le"))
+        self.assertTrue(ee.read_one((plain, amended, None))["stem"].startswith(heading))
+        self.assertEqual(ee.source_heading(amended, plain), heading)
+        self.assertEqual(ee.source_heading(theme, heading + plain), "")
+
+    def test_source_heading_plain_fallback_is_anchored(self):
+        heading = "【2027届】【青禾中学期末】"
+        self.assertEqual(ee.source_heading(b"", heading + "求下式的值."), heading)
+        self.assertEqual(ee.source_heading(b"", "求下式的值.\n" + heading), "")
+        self.assertEqual(ee.source_heading(b"", "已知集合（见图），求交集."), "")
+
+    def test_stem_signals_do_not_use_answers_or_bare_dots(self):
+        self.assertEqual([r["signals"] for r in self.items],
+                         [[], [], [], ["vector"], ["vector", "dot"], ["vector"]])
+        marker = b"\x22\x00\x05\x00\x01\x00a\x00\x29\xf0"
+        with patch.object(ee, "read_one") as decode:
+            decode.return_value = {"stem": r"$\vec{a}\cdot 2$", "answer": r"$\vec{a}\cdot\vec{b}$"}
+            self.assertEqual(bridge.vector_signals(marker), ["vector"])
+            decode.assert_called_once_with(("", marker, None))
+            decode.return_value = {"stem": r"$|\vec{a}|\cdot|\vec{b}|$"}
+            self.assertEqual(bridge.vector_signals(marker), ["vector"])
+            decode.return_value = {"stem": r"$\overrightarrow{AB}\cdot\overrightarrow{BC}$"}
+            self.assertEqual(bridge.vector_signals(marker), ["vector", "dot"])
+            decode.reset_mock()
+            self.assertEqual(bridge.vector_signals(b"picture\x29\xf0"), [])
+            decode.assert_not_called()
+            decode.side_effect = ee.ImportIssue("preview failed")
+            self.assertEqual([r["revision"] for r in bridge.catalogue(SAMPLE)],
+                             [r["revision"] for r in self.items])
+
+    @staticmethod
+    def paragraph(text, *objects):
+        positions = [i for i, c in enumerate(text) if c == "@"]
+        assert len(positions) == len(objects)
+        chars = tuple(map(ord, text.replace("@", "\x08")))
+        return {"n": len(chars), "chars": chars, "styles": [1]*len(chars),
+                "objs": [dict(o, at=i) for i, o in zip(positions, objects)]}
+
+    def test_explanation_choices_restart_at_a(self):
+        choices = [{"name": "Choice"}]*4
+        prompt = [(8, self.paragraph("选择@", {"name": "ChoiBox"})),
+                  (8, self.paragraph("@甲@乙@丙@丁", *choices))]
+        reply = [(9, self.paragraph("D")), (10, self.paragraph("@错@错@错@对", *choices))]
+        with patch.object(ee, "payload", side_effect=[(prompt, {}), (reply, {})]):
+            q = ee.read_one(("", b"question", b"reply"))
+        self.assertIn("D. 丁", q["stem"])
+        self.assertEqual(q["answer"], "D")
+        self.assertTrue(q["solution"].startswith("A. 错"))
+        self.assertTrue(q["solution"].endswith("D. 对"))
+
+    def test_picture_positions_are_not_assumed(self):
+        def image(ref):
+            return {"name": "Embedder", "canvas": {"shapes": [{"seg": {"image": ref}}]}}
+        sheet = {"images": {i: {"data": b"\xff\xd8\xff" + bytes([i])} for i in (1, 2)}}
+        def preview(*lines):
+            with patch.object(ee, "payload", return_value=([(8, p) for p in lines], sheet)):
+                return ee.read_one(("", b"question", None))
+        inline = preview(self.paragraph("若@成立", image(1)))
+        self.assertIn("行内图", "".join(inline["notes"]))
+        self.assertEqual(len(inline["images"]), 1)
+        before = preview(self.paragraph("判断@", {"name": "ChoiBox"}),
+                         self.paragraph("@@", image(2), image(1)),
+                         self.paragraph("@甲@乙", {"name": "Choice"}, {"name": "Choice"}))
+        typed = preview(self.paragraph("A.@ B.@", image(1), image(2)))
+        for q in (before, typed):
+            self.assertIn("选项附近", "".join(q["notes"]))
+            self.assertFalse(any(im.get("option") for im in q["images"]))
+        for sentence in ("已知三点A、B、C", "连接PA、PB、PC"):
+            diagram = preview(self.paragraph(sentence), self.paragraph("@@", image(1), image(2)))
+            self.assertNotIn("选项附近", "".join(diagram["notes"]))
+        layered = image(1)
+        layered["canvas"]["shapes"].append({"seg": {"image": 2}})
+        overlap = preview(self.paragraph("图@", layered))
+        self.assertIn("多张图", "".join(overlap["notes"]))
+        self.assertEqual(overlap["images"], [])
+
+    def test_incomplete_stem_uses_fallback(self):
+        prompt = [(8, self.paragraph("首段")), (8, self.paragraph("末段"))]
+        with patch.object(ee, "payload", return_value=(prompt, {})), \
+                patch.object(ee, "part", side_effect=["首段", ValueError("unsupported")]):
+            question = ee.read_one(("完整检索文字", b"question", None))
+        self.assertEqual(question["stem"], "完整检索文字")
+        self.assertIn("检索文字", "".join(question["notes"]))
 
     def test_is_read_only(self):
         with ee.connection(SAMPLE) as db:

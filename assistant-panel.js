@@ -1,11 +1,16 @@
 "use strict";
-function makeAssistant({shelf,store,mark,earlier,known,dataRows,filtered,applyPlan,applyTags,note,button}) {
+function makeAssistant({shelf,store,mark,earlier,viewPictures,showPart,known,dataRows,filtered,applyPlan,applyTags,note,button}) {
   const modal=$("ai-dialog"),typed=$("ai-query-text"),services=Assistant.services;
   const demo=new Map(),pending=new Map(),skipped=new Set(),draftEdits=new Map();
+  const unchecked=new Set();
   let saving=false,draftReady=true,editTimer;
   let settings=null,mode="find",plan=null,busy=false,request=null,sequence=0,prepared=null,manual=null;
   let candidates=[],edits=[],recoverable=true,scanCursor=new Map(),tally=0;
   const queue=()=>shelf.practice?demo:pending;
+  const imagesOn=()=>mode==="tag"&&$("ai-images").checked;
+  const imageCount=rows=>rows.reduce((n,r)=>n+(r.figures?.length||0),0);
+  const manualHint="手动复制仅支持文字. 请关闭「允许 AI 看题干图」，再从无图题中选择.";
+  const copyHint=$("ai-copy-hint").textContent;
   const present=()=>new Map(dataRows().map(r=>[r.revision,r]));
   const openItems=()=>{
     const seen=present();
@@ -23,7 +28,7 @@ function makeAssistant({shelf,store,mark,earlier,known,dataRows,filtered,applyPl
   }
   function connection() {
     $("ai-channel").textContent=settings?"本页已启用　"+new URL(settings.address).host+"　·　"+settings.model+"　·　按平台计费":
-      "未启用接口. 可以填写自己的 Key，或用下方手动复制方式.";
+      imagesOn()?"看图需启用支持图像的兼容接口并填写自己的 Key. "+manualHint:"未启用接口. 可以填写自己的 Key，或用下方手动复制方式.";
     $("ai-settings").textContent=settings?"接口设置":"设置接口";
     $("ai-disconnect").disabled=!settings;
   }
@@ -77,22 +82,23 @@ function makeAssistant({shelf,store,mark,earlier,known,dataRows,filtered,applyPl
   function meter() {
     const find=mode==="find",review=mode==="pending";
     const entries=review?edits.filter(o=>o.check.checked):chosen();
-    const count=entries.length,batches=Math.ceil(count/10);
+    const count=entries.length,batches=mode==="tag"?Assistant.batches(entries).length:0;
+    const size=count+" 题"+(imagesOn()?" · "+imageCount(entries)+" 张图":"");
     $("ai-send").hidden=review||!!plan||!!request;
-    $("ai-send").textContent=!settings?"设置接口":find?"发送找题需求":"确认发送 "+count+" 题";
+    $("ai-send").textContent=!settings?"设置接口":find?"发送找题需求":"确认发送 "+size;
     $("ai-send").disabled=busy||!find&&!count;
     $("ai-use").hidden=!plan;$("ai-accept").hidden=!review;
     $("ai-accept").disabled=busy||!count;$("ai-accept").textContent="确认加到 "+count+" 题";
     $("ai-decline").disabled=!count;
     $("ai-meter").textContent=review?"只加到个人标记，原库只读.":find?plan?"关键词由 AI 建议，结果由本机筛选.":"1 次请求　·　不发题目":
-      count+" 题　·　"+entries.reduce((n,q)=>n+q.stem.length,0)+" 字符　·　最多 "+batches+" 次请求";
+      size+"　·　"+entries.reduce((n,q)=>n+q.stem.length,0)+" 字符　·　最多 "+batches+" 次请求";
   }
-  function entry(parent,heading,text,checked=true,math=false) {
+  function entry(parent,heading,text,checked=true,math=null) {
     const box=node("div",null,"ai-entry"),body=node("div"),check=node("input");
     check.type="checkbox";check.checked=checked;check.setAttribute("aria-label",heading);
     const label=node("label");label.append(node("strong",heading));
     if (math) {
-      label.append(localMath(text));
+      label.append(math);
       const source=node("details");source.append(node("summary","查看要发送的题干原文"),node("span",text,"stem"));
       body.append(source);
     } else label.append(node("span",text,"stem"));
@@ -123,8 +129,12 @@ function makeAssistant({shelf,store,mark,earlier,known,dataRows,filtered,applyPl
       const slice=edits.slice(first,first+10);
       shelf.previews(slice.map(item=>item.row)).then(map=>{
         for (const item of slice) {
-          const text=map.get(item.row.uid)?.stem,old=item.body.querySelector(".stem");
-          if (old&&old.isConnected&&text) old.replaceWith(localMath(text));
+          const q=map.get(item.row.uid),old=item.body.querySelector(".stem");
+          if (!old?.isConnected||!q) continue;
+          const label=old.closest("label");
+          old.remove();
+          // The picture buttons must not toggle the surrounding selection.
+          label.after(showPart(q.stem||item.row.plain,q.images,"stem"));
         }
       }).catch(()=>{});
     }
@@ -136,43 +146,91 @@ function makeAssistant({shelf,store,mark,earlier,known,dataRows,filtered,applyPl
     return [...new Map(rows.filter(r=>!queue().has(r.revision)&&(scope==="basket"||!skipped.has(r.revision))&&
       (scope!=="unmarked"||!mark(r).tags.length&&!earlier(r).length)).map(r=>[r.revision,r])).values()];
   }
+  function imageMode() {
+    const on=imagesOn();
+    $("ai-text-hint").hidden=on;$("ai-image-hint").hidden=!on;
+    $("ai-copy").disabled=on;$("ai-copy-hint").textContent=on?manualHint:copyHint;
+    connection();
+  }
+  async function illustrate(pictures) {
+    const grid=node("div",null,"ai-figures"),figures=[];
+    for (const [index,picture] of pictures.entries()) {
+      // sample() accepts only embedded PNG/JPEG. Re-encode pixels locally so
+      // the displayed and transmitted PNGs have no original file metadata.
+      const img=node("img",null,"pic"),canvas=node("canvas");
+      img.src=picture.data;await img.decode();
+      const {naturalWidth:w,naturalHeight:h}=img;
+      if (!w||!h||Math.max(w,h)>2048) throw Error();
+      canvas.width=w;canvas.height=h;
+      const ctx=canvas.getContext("2d");
+      // Flatten on the same white background teachers see in the preview.
+      ctx.fillStyle="#fff";ctx.fillRect(0,0,w,h);ctx.drawImage(img,0,0);
+      const data=canvas.toDataURL("image/png");
+      canvas.width=canvas.height=0;
+      if (!Assistant.raster(data)) throw Error();
+      const option=picture.option,caption="题干图 "+(index+1)+(option?" · "+option+" 项":"");
+      img.alt=caption;img.src=data;await img.decode();
+      const thumb=button("",()=>viewPictures(figures,index),"picture-thumb");
+      thumb.append(img);thumb.title="放大核对"+caption;thumb.setAttribute("aria-label",thumb.title);
+      const pair=node("div");pair.append(node("div",caption,"hint"),thumb);grid.append(pair);
+      figures.push({data,option});
+    }
+    return {grid,figures};
+  }
   async function preview() {
     const stamp=++sequence,host=$("ai-samples"),tip=$("ai-sample-tip");
     candidates=[];host.replaceChildren();tip.textContent="正在本机读取题面…";invalidate();disable(true);
-    const limit=Number($("ai-limit").value),pool=localPool();
+    const limit=Number($("ai-limit").value),pool=localPool(),images=imagesOn();
     $("ai-retry").hidden=!dataRows().some(r=>skipped.has(r.revision));
-    let skippedCount=0;
+    const reasons=new Map();
+    const skip=reason=>reasons.set(reason,(reasons.get(reason)||0)+1);
+    let shownImages=0;
     try {
       // Bound work before yielding to the teacher, even in an all-image chapter.
-      const key=[$("ai-scope").value,pool.length,pool[0]?.revision,pool.at(-1)?.revision].join("/");
+      const key=[$("ai-scope").value,images,pool.length,pool[0]?.revision,pool.at(-1)?.revision].join("/");
       const start=scanCursor.get(key)||0;
       let inspected=start;
-      for (;inspected<pool.length&&inspected<start+Math.max(50,limit*3)&&candidates.length<limit;) {
+      scan: while (inspected<pool.length&&inspected<start+Math.max(50,limit*3)&&candidates.length<limit) {
         const chunk=pool.slice(inspected,inspected+Math.min(10,limit-candidates.length));
         const parts=await shelf.previews(chunk);
         if (stamp!==sequence) return;
         for (const r of chunk) {
+          const item=Assistant.sample(parts.get(r.uid),images);
+          if (item.skip) {inspected++;skip(item.skip);continue;}
+          const {stem,pictures}=item;
+          // Leave the entire next question for the next page.
+          if (shownImages+pictures.length>12) break scan;
           inspected++;
-          const q=parts.get(r.uid),stem=q.stem?.trim();
-          if (!stem||stem.length>1400||q.notes.length||q.images.some(x=>x.field==="stem")||
-              /(?:见图|如图|图示|图中|下图|上图|配图|如表|[\\[]obj[0-9a-f]+|[\ue000-\uf8ff])/.test(stem)) {skippedCount++;continue;}
-          const {check}=entry(host,r.book+" · #"+r.id,stem,true,true);
-          check.onchange=invalidate;candidates.push({revision:r.revision,stem,check});
+          const math=localMath(stem);
+          if (math.querySelector(".formula-error")) {skip("公式预览不完整");continue;}
+          let preview=null;
+          if (pictures.length) {
+            try {preview=await illustrate(pictures);}
+            catch {if (stamp!==sequence) return;skip("题干图无法读取或过大");continue;}
+            if (stamp!==sequence) return;
+          }
+          const {body,check}=entry(host,r.book+" · #"+r.id,stem,!unchecked.has(r.revision),math);
+          if (preview) {body.append(preview.grid);shownImages+=pictures.length;}
+          check.onchange=()=>{
+            if (check.checked) unchecked.delete(r.revision);else unchecked.add(r.revision);
+            invalidate();
+          };
+          candidates.push({revision:r.revision,stem,check,figures:preview?.figures||[]});
         }
       }
       tip.textContent=(pool.length?"可选范围共 "+pool.length+" 题，":"没有待发送的题. ")+
-        (skippedCount?"已跳过 "+skippedCount+" 道配图、过长或信息不全的题. ":"")+
+        (reasons.size?"已跳过 "+[...reasons].map(([reason,n])=>n+" 题"+reason).join("，")+". ":"")+
         (shelf.practice?"示例标记只在本次页面保留.":"每组至多 10 题，每次调用最多请求 1536 个输出 token，实际费用按平台结算.");
       if (inspected<pool.length||start) {
         const next=inspected<pool.length?inspected:0;
         tip.append(button(next?"换下一组":"回到第一组",()=>{scanCursor.set(key,next);preview();},"link"));
       }
-    } catch(e) {state(e.message,true);}
+    } catch(e) {if (stamp===sequence) state(e.message,true);}
     finally {if (stamp===sequence) disable(false);}
   }
   function chooseTab(tab) {
     if (busy) return;
-    mode=tab;invalidate();$("ai-body").scrollTop=0;
+    mode=tab;imageMode();invalidate();$("ai-body").scrollTop=0;
     $("ai-manual").open=false;$("ai-manual").hidden=mode==="pending";
     for (const name of ["find","tag","pending"]) $("ai-"+name).setAttribute("aria-pressed",String(name===mode));
     $("ai-query").hidden=mode!=="find";$("ai-choose").hidden=mode!=="tag";$("ai-review").hidden=mode!=="pending";
@@ -183,6 +241,7 @@ function makeAssistant({shelf,store,mark,earlier,known,dataRows,filtered,applyPl
   }
   function open(tab) {
     if (modal.open) return;
+    unchecked.clear();$("ai-images").checked=false;
     configure(false);connection();counts();modal.showModal();
     $("ai-scope").value=shelf.practice?"visible":"unmarked";
     if (shelf.practice!==prepared) {$("ai-vocab").value="";$("ai-instruction").value="";prepared=shelf.practice;}
@@ -192,7 +251,7 @@ function makeAssistant({shelf,store,mark,earlier,known,dataRows,filtered,applyPl
     if (saving) return;
     if (request) return state("发送进行中，先点「停止」再关闭.",true,true);
     if (mode==="pending") {clearTimeout(editTimer);remember();}
-    ++sequence;disable(false);resetCopy();configure(false);
+    ++sequence;$("ai-images").checked=false;disable(false);resetCopy();configure(false);
     candidates=[];edits=[];$("ai-samples").replaceChildren();$("ai-proposals").replaceChildren();modal.close();
   }
   function messagesFor(rows) {
@@ -201,7 +260,7 @@ function makeAssistant({shelf,store,mark,earlier,known,dataRows,filtered,applyPl
       return Assistant.prepare("find",text,[]);
     }
     if (!rows.length) throw Error("请选择要送给 AI 的题目.");
-    return Assistant.prepare("tag",$("ai-instruction").value.trim()||"标注核心知识点和解题方法.",splitTags($("ai-vocab").value),rows);
+    return Assistant.prepare("tag",$("ai-instruction").value.trim()||"标注核心知识点和解题方法.",splitTags($("ai-vocab").value),rows,imagesOn());
   }
   async function remember() {
     counts();
@@ -241,15 +300,16 @@ function makeAssistant({shelf,store,mark,earlier,known,dataRows,filtered,applyPl
   async function send() {
     if (busy) return;
     if (!settings) {configure(true);return;}
-    const rows=chosen(),find=mode==="find";
+    const find=mode==="find",rows=find?[]:chosen();
     let completed=0,added=0,failed=false,reason="";
-    const max=find?1:Math.ceil(rows.length/10);
     try {
       if (!find&&!rows.length) throw Error("请勾选题目.");
-      const batches=Array.from({length:max},(_,i)=>rows.slice(i*10,i*10+10));
+      const batches=find?[[]]:Assistant.batches(rows),max=batches.length;
       const prepared=batches.map(batch=>messagesFor(batch));
-      if (prepared.some(messages=>JSON.stringify(messages).includes(settings.key))) throw Error("发送内容中疑似含 Key，请先清除.");
-      if (!find&&!confirm("确认发给 "+new URL(settings.address).host+" 的 "+settings.model+"？本次 "+rows.length+" 道题干，最多 "+max+" 次调用，可能计费. 只生成建议，不改原库.")) return;
+      if (prepared.some(messages=>JSON.stringify(messages,(k,v)=>k==="image_url"?undefined:v).includes(settings.key)))
+        throw Error("发送内容中疑似含 Key，请先清除.");
+      const photos=imagesOn()?"、"+imageCount(rows)+" 张题干图":"";
+      if (!find&&!confirm("确认发给 "+new URL(settings.address).host+" 的 "+settings.model+"？本次 "+rows.length+" 道题干"+photos+"，最多 "+max+" 次调用，可能计费. 只生成建议，不改原库.")) return;
       state();resetCopy();request=new AbortController();tally=0;disable(true);
       for (const [i,batch] of batches.entries()) {
         if (request.signal.aborted) throw Error("已停止.");
@@ -277,6 +337,7 @@ function makeAssistant({shelf,store,mark,earlier,known,dataRows,filtered,applyPl
   }
   async function copyPrompt() {
     if (busy) return;
+    if (imagesOn()) return state(manualHint,true,true);
     try {
       const rows=chosen().slice(0,10),messages=messagesFor(rows);
       const id="EE-"+crypto.randomUUID().slice(0,10);
@@ -342,6 +403,7 @@ function makeAssistant({shelf,store,mark,earlier,known,dataRows,filtered,applyPl
   $("ai-model").oninput=()=>{if (settings) disconnect();};
   $("ai-disconnect").onclick=()=>{disconnect();state("已清除本页 Key.");};
   $("ai-enable").onclick=activate;$("ai-config-close").onclick=()=>configure(false);
+  $("ai-images").onchange=()=>{imageMode();scanCursor.clear();preview();};
   $("ai-scope").onchange=$("ai-limit").onchange=()=>{scanCursor.clear();preview();};
   for (const id of ["ai-instruction","ai-vocab","ai-query-text"]) $(id).oninput=invalidate;
   $("ai-reuse").onclick=()=>{$("ai-vocab").value=known().slice(0,15).join("，");invalidate();};

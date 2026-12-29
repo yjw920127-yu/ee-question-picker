@@ -6,6 +6,9 @@ import struct
 from contextlib import closing
 from pathlib import Path
 
+from embedded_gdi import decode_gdi
+from embedded_image import decode_image
+from native_drawing import render_canvas
 import preview as renderer
 import wsd
 import wsd_write
@@ -59,6 +62,39 @@ def catalogue(path):
         if len(result) > 50000:
             raise ImportIssue("这个题库超过 5 万题，请按章节拆开读取.")
         return result
+
+
+# Source clues belong to the beginning of the question. EE often leaves
+# that run out of PLAIN. Read only the leading characters of the first
+# paragraph. No filenames, answers or text further down the page are used.
+_HEAD = re.compile(r"^\s*((?:[（(【\[〔〖［][^）)】\]〕〗］\n]{1,42}[）)】\]〕〗］]\s*){1,3})")
+
+
+def source_heading(theme, plain=""):
+    text = plain or ""
+    if theme[:4] == b"\x37\x08\x00\x02":
+        try:
+            stream = wsd.R(theme, 4, 0x2000837)
+            wsd.read_stylesheet(stream, {})
+            if stream.u16():
+                # Role, paragraph style, then the base style of esText.
+                stream.raw(6)
+                size = stream.i32()
+                if not 0 <= size <= 2_000_000:
+                    return ""
+                text = stream.raw(2 * min(size, 138)).decode("utf-16le", "replace")
+                text = text.lstrip(" \r\n\t\u3000\ufeff\u200b\x05")
+                # A leading EE equation object can itself contain the heading.
+                prefix = _HEAD.match(text)
+                if text.startswith("\x08") or (prefix and "\x08" in prefix[1]):
+                    text = read_one((plain, theme, None))["stem"][:180]
+                    text = re.sub(r"\\text\{([^{}]*)\}", r"\1", text.replace("$", ""))
+                    text = text.replace(r"\cdot", "·").replace(r"\left", "").replace(r"\right", "")
+        except Exception:
+            # The header index is optional, just like the math hints.
+            text = plain or ""
+    match = _HEAD.match(text)
+    return match[1].strip() if match else ""
 
 
 def payload(blob):
@@ -155,6 +191,34 @@ def part(para, i, j):
     return mixed(renderer.para_latex(chunk))
 
 
+def clear_choice_layout(parts, sheet):
+    """Recognise an independent stem figure plus four unambiguous choices."""
+    if len(parts) != 2:
+        return False
+    first, second = (p for _, p in parts)
+    kinds = {"Choice", "ChoiBox", "BlankBox", "Embedder", "CvsAnchor", "TableAnchor"}
+    a, b = ([obj for obj in p["objs"] if obj["name"] in kinds] for p in (first, second))
+    one, two = ([obj["name"] for obj in group] for group in (a, b))
+    for obj in a + b:
+        if obj["name"] not in ("CvsAnchor", "Embedder"):
+            continue
+        shapes = obj.get("canvas", {}).get("shapes", [])
+        if len(shapes) != 1:
+            return False
+        ref = shapes[0].get("seg", {}).get("image")
+        data = sheet.get("images", {}).get(ref, {}).get("data", b"")
+        if not data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")):
+            return False
+    if one == ["CvsAnchor", "ChoiBox"] and a[0]["at"] == 0:
+        return two == ["Choice", "Embedder"] * 4 and second["n"] == 8
+    if one != ["ChoiBox"] or two != ["CvsAnchor"] + ["Choice"] * 4:
+        return False
+    if "如图" not in "".join(map(chr, first["chars"])) or (b[0]["at"], b[1]["at"]) != (0, 1):
+        return False
+    ends = [obj["at"] for obj in b[1:]] + [second["n"]]
+    return all(part(second, start+1, end).strip() for start, end in zip(ends, ends[1:]))
+
+
 class Question:
     def __init__(self):
         self.lines = {"stem": [], "answer": [], "solution": []}
@@ -167,31 +231,50 @@ class Question:
             self.notes.append(message)
 
     def picture(self, obj, sheet, key, option=""):
-        shapes = obj.get("canvas", {}).get("shapes", [])
+        canvas = obj.get("canvas", {})
+        shapes = canvas.get("shapes", [])
         if not shapes:
             self.note("有空画布，请对照原题")
-        for shape in shapes:
-            seg = shape.get("seg", {})
-            ref = seg.get("image")
-            if ref is None:
-                self.note("原生绘图未转换，请补图")
-                continue
-            original = sheet.get("images", {}).get(ref, {})
-            data = original.get("data", b"")
-            if data.startswith(b"\x89PNG\r\n\x1a\n"):
-                mime = "png"
-            elif data.startswith(b"\xff\xd8\xff"):
-                mime = "jpeg"
+            return
+        if any(shape.get("seg", {}).get("image") is None for shape in shapes):
+            svg = render_canvas(canvas, sheet)
+            if svg is None:
+                self.note("有原生绘图无法预览，请在 EE 看原图")
             else:
-                self.note("含 EMF 或未知图形，请补图")
-                continue
-            token = (key, id(sheet), ref, option)
-            if token not in self.picked:
-                self.picked.add(token)
-                picture = {"field": key, "data": "data:image/" + mime + ";base64," + encode(data)}
-                if option:
-                    picture["option"] = option
-                self.images.append(picture)
+                self.images.append({"field": key, "option": option, "preview": "原生绘图",
+                                    "data": "data:image/svg+xml;base64," + encode(svg.encode("utf-8"))})
+                self.note("原生绘图为近似预览，请在 EE 核对")
+            return
+        if len(shapes) > 1:
+            # Raw layers can cover each other. Do not expose them as separate figures.
+            self.note("同一画布含多张图，请在 EE 核对原图")
+            return
+        ref = shapes[0]["seg"]["image"]
+        original = sheet.get("images", {}).get(ref, {})
+        data = original.get("data", b"")
+        preview = ""
+        if data.startswith(b"\x89PNG\r\n\x1a\n"):
+            mime = "png"
+        elif data.startswith(b"\xff\xd8\xff"):
+            mime = "jpeg"
+        else:
+            converted = decode_image(data) or decode_gdi(data)
+            if not converted:
+                self.note("有配图无法预览，请在 EE 看原图")
+                return
+            mime, data = converted
+            mime = mime.removeprefix("image/")
+            preview = "EMF"
+            self.note("EMF 转为预览图，请在 EE 核对标注和线型")
+        token = (key, id(sheet), ref, option)
+        if token not in self.picked:
+            self.picked.add(token)
+            picture = {"field": key, "data": "data:image/" + mime + ";base64," + encode(data)}
+            if preview:
+                picture["preview"] = preview
+            if option:
+                picture["option"] = option
+            self.images.append(picture)
 
     def paragraph(self, para, sheet, key, depth=0):
         if depth > 3:
@@ -231,6 +314,9 @@ class Question:
                         self.choices += 1
                 if key == "stem" and (self.choices or any(o["name"] == "Choice" for o in para["objs"])):
                     self.note("选项附近有配图，请核对图与选项的对应关系")
+                if (name == "Embedder" and not assigned and any(line.strip() for line in out)
+                        and any(c >= 33 and not chr(c).isspace() for c in para["chars"][cursor:])):
+                    self.note("行内图移到了文字下方，请在 EE 核对位置")
                 self.picture(obj, sheet, key, assigned)
             elif name == "TableAnchor":
                 table = obj["table"]
@@ -270,16 +356,28 @@ def read_one(row, original=False):
         parts, sheet = payload(theme)
         for _role, para in parts:
             q.add(para, sheet, "stem")
+        caution = "选项附近有配图，请核对图与选项的对应关系"
+        unlabelled = sum(not pic.get("option") for pic in q.images)
+        if unlabelled >= 2 and (q.kind == "选择" or re.search(
+                r"(?m)^\s*\$?A\$?\s*[.．、][\s\S]*?\$?B\$?\s*[.．、]", "\n".join(q.lines["stem"]))):
+            q.note(caution)
+        if caution in q.notes and clear_choice_layout(parts, sheet):
+            q.notes.remove(caution)
     except Exception:
-        q.note("题面只取到检索文字，公式或图片可能缺失")
+        # Do not pair the text index with a partial set of choices or images.
+        q = Question()
     if not q.lines["stem"]:
         q.lines["stem"].append(str(plain or "").strip())
         q.note("题面只取到检索文字，公式或图片可能缺失")
     if answer:
         try:
             parts, sheet = payload(answer)
+            previous = "stem"
             for role, para in parts:
                 key = "answer" if role == 9 else "solution"
+                if key != previous:
+                    q.choices = 0
+                    previous = key
                 if role not in (9, 10):
                     q.note("有未分类的答案段落，暂放在解析")
                 q.add(para, sheet, key)
