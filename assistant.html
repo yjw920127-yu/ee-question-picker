@@ -1,0 +1,66 @@
+<dialog id="ai-dialog" aria-labelledby="ai-title">
+  <div class="dhead">
+    <h2 id="ai-title"><svg class="ico"><use href="#i-spark"/></svg>AI 备课助手</h2>
+    <button id="ai-settings" class="link">设置接口</button>
+    <button class="close" id="ai-close" aria-label="关闭 AI 助手">×</button>
+  </div>
+  <div class="ai-tabs">
+    <button id="ai-find" aria-pressed="true">帮我找题</button>
+    <button id="ai-tag" aria-pressed="false">建议标签</button>
+    <button id="ai-pending" aria-pressed="false">待确认</button>
+  </div>
+  <div class="dbody" id="ai-body">
+    <section id="ai-config" class="soft-box ai-section" hidden>
+      <div class="ai-row"><label>服务商<select id="ai-service" class="text">
+        <option value="zen">ZenMux</option><option value="ds">DeepSeek</option><option value="custom">自定义兼容接口</option>
+      </select></label><label>模型名<input class="text" id="ai-model" autocomplete="off" maxlength="140"></label></div>
+      <label id="ai-address-line" hidden>接口地址<input id="ai-address" class="text" autocomplete="off" placeholder="https://…/v1/chat/completions" maxlength="500"></label>
+      <label>API Key<input id="ai-key" class="text" type="password" placeholder="仅本页使用，刷新即清除" autocomplete="new-password" spellcheck="false" maxlength="2048"></label>
+      <p id="ai-destination" class="hint"></p>
+      <div class="row-submit"><button id="ai-enable" class="primary">本页启用</button><button id="ai-disconnect">清除 Key</button><button class="link" id="ai-config-close">收起</button></div>
+    </section>
+    <p id="ai-channel" class="hint"></p>
+    <section id="ai-query" class="ai-section">
+      <label>这次想找什么题？<textarea class="text" id="ai-query-text" maxlength="500" rows="2" placeholder="例如，找几道用到焦点弦的椭圆题，排除双曲线"></textarea></label>
+      <p class="hint">只发送上面这句话. AI 提取关键词，电脑在当前题库范围和已选筛选条件中查找，不发送任何题目. 难度、年级等要求请结合题面判断.</p>
+      <div id="ai-plan" class="soft-box" hidden></div>
+    </section>
+    <section id="ai-choose" class="ai-section" hidden>
+      <div class="ai-row"><label>从哪里选<select class="text" id="ai-scope">
+        <option value="unmarked">当前结果中未打标签的题</option>
+        <option value="visible">当前全部搜索结果</option>
+        <option value="basket">选题篮</option>
+      </select></label><label>本次最多<select class="text" id="ai-limit"><option value="10">10 题 · 先试一批</option><option value="5">5 题</option><option value="30">30 题</option></select></label></div>
+      <label>对标签的要求<textarea class="text" id="ai-instruction" rows="2" maxlength="500" placeholder="例如，每题标知识点和解法，再按基础、中等、较难给一个标签"></textarea></label>
+      <label>参考标签（选填）<input id="ai-vocab" class="text" maxlength="500" placeholder="逗号分隔，例如　椭圆，弦长，中档，例题" autocomplete="off"></label>
+      <button id="ai-reuse" class="link">填入我的常用标签</button>
+      <p class="hint">仅发送下方勾选的题干文字、上面的要求和参考词. 不附加图、答案、解析、目录或原题编号. 若出处写在题面中，会一并发送. 有图、缺字或题干不完整的题会暂时跳过.</p>
+      <div id="ai-samples"></div>
+      <p id="ai-sample-tip" class="hint"></p>
+      <button class="link" id="ai-retry" hidden>重新纳入本页放弃或信息不足的题</button>
+    </section>
+    <section id="ai-review" class="ai-section" hidden>
+      <p class="hint">可改词、取消勾选，或只采纳其中几题. 确认后只追加，不动已有标签. 未采纳的建议会保留在本机.</p>
+      <div class="row-submit" id="ai-review-tools"><button class="link" id="ai-all">全选</button><button class="link" id="ai-none">全不选</button><button class="link" id="ai-decline">放弃勾选建议</button></div>
+      <div id="ai-proposals"></div>
+    </section>
+    <details id="ai-manual">
+      <summary>不用 Key，手动复制给 WorkBuddy 等助手</summary>
+      <p class="hint">检查要交给外部 AI 的内容. 每次复制一组，粘回同一组的回复.</p>
+      <button id="ai-copy">生成并复制提示词</button>
+      <div id="ai-paste-area" hidden>
+        <textarea class="text" id="ai-prompt" rows="4" aria-label="提示词" readonly></textarea>
+        <textarea class="text" id="ai-paste" rows="3" aria-label="助手返回的 JSON" placeholder="把 AI 的 JSON 回复粘到这里" maxlength="64000"></textarea>
+        <button id="ai-parse" class="muted">核对这份回复</button>
+      </div>
+    </details>
+    <p role="status" id="ai-state" hidden></p>
+  </div>
+  <div class="dfoot">
+    <span class="hint" id="ai-meter"></span>
+    <button id="ai-cancel" hidden>停止</button>
+    <button id="ai-send" class="primary">发送需求</button>
+    <button id="ai-use" class="primary" hidden>查看候选题</button>
+    <button id="ai-accept" class="primary" hidden>确认加标签</button>
+  </div>
+</dialog>

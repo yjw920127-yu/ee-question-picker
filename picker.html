@@ -1,0 +1,192 @@
+<svg aria-hidden="true" class="defs" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M10 3c1.3 6.4 2.6 7.7 9 9-6.4 1.3-7.7 2.6-9 9-1.3-6.4-2.6-7.7-9-9 6.4-1.3 7.7-2.6 9-9Z"/><path d="M19 1v6m-3-3h6m-2 12v5m-2.5-2.5h5"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 19V5h7l2 2h8v3M3 19l3-9h16l-3 9z"/></symbol>
+  <symbol id="i-mark" viewBox="0 0 24 24"><path d="m4 4 8-1 9 9-9 9-9-9z"/><circle cx="8.5" cy="8.5" r="1.5"/></symbol>
+  <symbol id="i-cross" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M5 15l7-7 7 7"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 3 6 6.7.9-4.9 4.7 1.2 6.6-6-3.1-6 3.1 1.2-6.6-4.9-4.7L9 9z"/></symbol>
+  <symbol id="i-stack" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 6h16l2 8v5H2v-5zM2 14h6l1 2h6l1-2h6"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3 8 3v6c0 4-3 7-8 10-5-3-8-6-8-10V6zM8 12l3 3 5-6"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 18V5a2 2 0 0 1 2-2h12v14H7a2 2 0 0 0 0 4h12M9 7h6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6h.1M15 6h.1M9 12h.1M15 12h.1M9 18h.1M15 18h.1" stroke-width="3"/></symbol>
+</svg>
+<header>
+  <div class="frame top">
+    <div class="brand">
+      <svg viewBox="0 0 42 42" width="38" height="38" fill="none" aria-hidden="true"><rect width="42" height="42" rx="11" fill="#145647"/><path d="M10 11h19M10 16h12M10 21h8M10 26h7" stroke="#f4f6eb" stroke-width="2.1" stroke-linecap="round"/><circle cx="25.5" cy="24.5" r="5.6" stroke="#f1d59b" stroke-width="2.2"/><path d="m30 29 4 4" stroke="#f1d59b" stroke-width="2.2" stroke-linecap="round"/></svg>
+      <h1>EE 选题助手</h1><span class="badge">本地版</span>
+    </div>
+    <div class="actions">
+      <button id="help" class="ghost">使用说明</button>
+      <button id="manage" class="ghost"><svg class="ico"><use href="#i-mark"/></svg>标签与备份</button>
+      <button id="lists" class="ghost"><svg class="ico"><use href="#i-stack"/></svg>我的题单</button>
+      <button id="open" class="primary"><svg class="ico"><use href="#i-folder"/></svg>打开题库</button>
+    </div>
+  </div>
+</header>
+<main class="frame layout">
+  <div id="nav-slot">
+    <nav id="sidebar" aria-label="筛选题目">
+      <h2>题库范围</h2>
+      <div id="slices"></div>
+      <button id="ai-label" class="link" hidden><svg class="ico"><use href="#i-spark"/></svg>试着给未标的题打标签</button>
+      <div class="side-title"><h2>已打开的题库</h2><button id="unload" class="link" hidden>移除</button></div>
+      <div id="books"></div>
+      <div class="side-title"><h2>我的标签</h2><button id="clear-tags" hidden class="link">清除筛选</button></div>
+      <input id="tag-search" class="text" type="search" aria-label="搜索个人标签" placeholder="搜标签" autocomplete="off" hidden>
+      <div id="facets"></div>
+      <div class="side-foot"><svg class="ico"><use href="#i-shield"/></svg><span id="private-tip">在本机处理，原题库只读.</span></div>
+    </nav>
+  </div>
+  <section class="workspace" aria-label="搜题和挑题">
+    <div class="find"><svg class="ico"><use href="#i-search"/></svg>
+      <input id="search" type="search" autocomplete="off" placeholder="搜题面、目录、题号或标签，空格分隔多个条件" aria-label="跨库搜索">
+      <kbd id="shortcut">/</kbd>
+      <button id="ai-open" class="ai-open"><svg class="ico"><use href="#i-spark"/></svg>AI 助手<span id="ai-number" hidden></span></button>
+    </div>
+    <div id="example" class="note"><span><b>试用示例</b>　先用这 6 道自编题试试，再打开自己的 .qdb 题库.</span><button id="select-files" class="link">选文件</button></div>
+    <div id="load-box" role="status" hidden></div>
+    <div class="filterbar">
+      <button id="mobile-filter" class="small">筛选</button>
+      <strong id="count">全部试题</strong>
+      <select id="directory" aria-label="按目录筛选"></select>
+      <button id="clear-filters" class="link" hidden>重置</button>
+      <label class="ans"><input type="checkbox" id="answers"><span>显示答案</span></label>
+    </div>
+    <div class="subbar" id="match" hidden></div>
+    <div id="results" aria-live="polite"></div>
+    <div class="paginator" id="pages"><button id="prev">上一页</button><span id="number"></span><button id="next">下一页</button></div>
+  </section>
+  <div id="basket-slot">
+    <aside id="basket" aria-label="选题篮">
+      <div class="basket-h"><h2><svg class="ico"><use href="#i-inbox"/></svg>选题篮 <span id="basket-num">0</span></h2><button id="clear-picks" class="link" hidden>清空</button></div>
+      <div id="basket-items"></div>
+      <div class="basket-foot">
+        <div class="basket-actions" id="multi-actions" hidden>
+          <button id="batch" class="muted">批量加标签</button>
+          <button id="save-list" class="muted">存为题单</button>
+        </div>
+        <button id="export" class="primary" disabled>送回 EE <svg class="ico"><use href="#i-arrow"/></svg></button>
+        <button id="guide" class="link">如何放进当前讲义？</button>
+      </div>
+    </aside>
+  </div>
+</main>
+<div id="mobile-bar"><button id="view-basket" class="primary">查看选题篮</button></div>
+<div id="toast" role="status" hidden></div>
+<dialog id="load-dialog" aria-labelledby="load-title">
+  <div class="dhead"><h2 id="load-title">打开本地题库</h2><button class="close" data-close aria-label="关闭">×</button></div>
+  <div class="dbody">
+    <p>从 EE 的 <strong>QBank</strong> 文件夹选择 .qdb 文件. 可以一次选多个，也可以分次追加.</p>
+    <button id="files-path" class="action-card"><svg class="ico"><use href="#i-book"/></svg><span><b>选择题库文件</b><small>按住 Ctrl 或 ⌘，可多选章节</small></span></button>
+    <button id="folder-path" class="action-card"><svg class="ico"><use href="#i-folder"/></svg><span><b>选择题库文件夹</b><small>读取其中的 .qdb 文件，自动跳过 $local.qdb</small></span></button>
+    <label id="remember-label" class="opt"><input id="remember" type="checkbox">在这个浏览器记住文件夹，下次由我点开</label>
+    <div id="reopen-box" hidden><button id="reopen" class="link">重新读取上次的文件夹</button> <button id="forget-folder" class="link">忘记位置</button></div>
+    <p id="open-note" class="hint">打开题库只在本机读取，不写回原库. 使用 AI 时另行确认发送范围. 新增或修改过原题后，请重新载入文件.</p>
+  </div>
+</dialog>
+<input id="files" type="file" multiple accept=".qdb" hidden>
+<input id="folder" type="file" webkitdirectory multiple hidden>
+<input id="tags-file" type="file" accept=".json,.eetags" hidden>
+<dialog id="tags-dialog" aria-labelledby="tags-title">
+  <div class="dhead"><h2 id="tags-title">添加标签</h2><button class="close" data-close aria-label="关闭">×</button></div>
+  <div class="dbody">
+    <p id="tag-stem" class="hint"></p>
+    <div id="tag-selected" class="tags" aria-label="本次选择的标签"></div>
+    <label for="tag-text">添加标签</label>
+    <input id="tag-text" class="text" maxlength="300" placeholder="例如　椭圆，较难，周五讲评" autocomplete="off">
+    <p id="tag-tip" class="hint">多个标签用逗号分隔.</p>
+    <p id="tag-offer" class="hint"></p>
+    <div id="tag-options" class="tags"></div>
+    <label class="opt" id="tag-prior-star" hidden><input type="checkbox" id="prior-star">同时收藏这道题</label><p id="tag-error" class="error" role="alert" hidden></p>
+  </div>
+  <div class="dfoot"><button data-close>取消</button><button id="apply-tag" class="primary">保存标签</button></div>
+</dialog>
+<dialog id="manage-dialog" aria-labelledby="manage-title">
+  <div class="dhead"><h2 id="manage-title">标签、收藏与题单</h2><button class="close" data-close aria-label="关闭">×</button></div>
+  <div class="dbody">
+    <h3 id="marks-summary"></h3>
+    <p id="marks-state"></p>
+    <p>备份含个人标记和题目指纹. 保存过题单时也包含题单名、题库显示名、原编号和顺序. 不含文件路径、题面、答案、图或 Key. 换电脑后，用原题库和备份一起恢复.</p>
+    <p class="hint">题号相同、题面文字相同都不会自动合并. 题面和答案的原始内容完全相同才共用标记. 原题改过时须由你核对.</p>
+    <details class="soft-box" id="rename-tool" hidden>
+      <summary>重命名或合并标签</summary>
+      <label for="rename-old">原标签</label><select id="rename-old" class="text"></select>
+      <label for="rename-new">新名称</label><input type="text" id="rename-new" class="text" maxlength="32" autocomplete="off" placeholder="输入新名称，填已有标签将合并">
+      <p id="rename-info" class="hint"></p>
+      <button id="rename-go" disabled>确认修改并下载修改前备份</button>
+    </details>
+    <div id="restore-preview" hidden><h3>合并标签</h3><p id="restore-summary"></p><button id="confirm-restore" class="primary">确认合并</button> <button id="reject-restore">放弃</button></div>
+  </div>
+  <div class="dfoot"><button id="import-tags">导入备份</button><button id="save-tags" class="primary">导出个人备份</button></div>
+</dialog>
+<dialog id="lists-dialog" aria-labelledby="lists-title">
+  <div class="dhead"><h2 id="lists-title">我的题单</h2><button data-close class="close" aria-label="关闭">×</button></div>
+  <div class="dbody">
+    <p class="hint" id="lists-info"></p>
+    <div id="list-compose" class="soft-box" hidden>
+      <label id="list-label" for="list-name">把选题篮存为题单</label>
+      <div class="row-submit"><input id="list-name" class="text" placeholder="例如　高二 · 椭圆第一讲" maxlength="60" autocomplete="off"><button id="keep-list" class="primary">保存</button></div>
+      <p id="list-notice" role="status"></p>
+    </div>
+    <div id="list-recent"></div>
+    <p id="list-empty" class="hint">还没有题单. 先选几道题，排好顺序，再点「存为题单」.</p>
+  </div>
+  <div class="dfoot"><button id="list-backup" class="link">备份与迁移</button><button data-close>关闭</button></div>
+</dialog>
+<dialog id="send-dialog" aria-labelledby="send-title">
+  <div class="dhead"><h2 id="send-title">送回 EduEditer</h2><button class="close" data-close aria-label="关闭">×</button></div>
+  <div class="dbody">
+    <h3 id="send-total"></h3><label for="transfer-name">中转题库名称</label>
+    <input type="text" class="text" id="transfer-name" maxlength="28" autocomplete="off">
+    <p id="raw-tip" class="hint"></p>
+    <div class="warning"><b>教师用文件，含原答案与解析.</b> 保存到独立位置，请勿覆盖任何原题库或发给学生.</div>
+    <div id="guide-block"></div>
+    <p id="export-state" role="status"></p>
+  </div>
+  <div class="dfoot"><button id="locate">下载原题位置清单</button><button id="save-bank" class="primary">下载中转题库</button></div>
+</dialog>
+<template id="guide-steps">
+  <ol class="steps">
+    <li><b>在 Windows EE 打开要编的讲义</b><span>点右侧学士帽图标，展开「题库」.</span></li>
+    <li><b>右键「本地题库」→「附加题库」</b><span>选择刚才下载的 .qdb 文件，展开新题库.</span></li>
+    <li><b>把「本次选题」目录拖到讲义里</b><span>拖到要插入的位置，核对 EE 提示的题数，点「是」. 也可逐题拖入.</span></li>
+  </ol>
+</template>
+<dialog id="help-dialog" aria-labelledby="help-title">
+  <div class="dhead"><h2 id="help-title">从选题到讲义</h2><button class="close" data-close aria-label="关闭">×</button></div>
+  <div class="dbody">
+    <p>打开一份或多份 EE 题库，输入关键词或点标签，点「选入」组成选题篮. 用箭头按钮或拖动调整顺序，点「存为题单」方便下次复用. 点「送回 EE」下载一份新题库，原库保持不变.</p>
+    <div id="guide-help"></div>
+    <details><summary>如何搜索、保存标签？</summary><p>搜索题面可检索文字、题库名、目录、原题号和个人标签，多个条件用空格分隔. 公式内部符号、画布里的字和图片内容不一定能搜到. 标签可多选，题目须同时符合这些标签. 知识点、难度和用途都能自定义，同一道题可同时贴「椭圆」「弦长」「较难」「周五讲评」. 选多题后，可以在选题篮批量加标签.</p><p>题库文件需要每次打开. 个人标签会尝试存入当前浏览器，换浏览器、移动网页、清理数据或使用无痕模式时可能丢失. 请在「标签与备份」里定期导出备份.</p></details>
+    <details><summary>预览与 EE 显示有差异？</summary><p>网页是检索预览，部分表格、画布和公式按简化形式显示. 中转题库直接保留原题与答案的 EE 数据，导出时会逐条回读核对. 最终效果请在 Windows EE 中复核. 不支持的记录可下载原题位置清单.</p></details>
+    <details><summary>文件与隐私</summary><p>EE 选题助手 v0.1.0 试用版，独立于 EduEditer. 已在 Windows EE 2.0.8.0 验证样例. 离线功能不需要登录或联网. 支持已验证的本地 .qdb 文件，暂不连接在线题库. 可打开至多 80 个文件，合计不超过 240 MB，单个文件不超过 128 MB. 一次可选 300 道题.</p></details>
+    <details><summary>AI 会把什么发出去？</summary><p>普通检索、预览、题单和回送都可以离线使用. AI 默认关闭. 找题只发送你输入的需求，返回的关键词在本机匹配. 打标签只发预览中勾选的题干文字、你的要求和你选用的参考词，可能含原题写在题干里的出处. 不附加答案、解析、图片、题库文件、路径或题目指纹.</p><p>调用使用你选择的平台与 Key，可能产生费用. Key 仅留在当前页面内存，关闭或刷新即清除. 接口必须允许本地网页跨域使用. 也可以把提示词手动复制给自己选的 AI，再粘回 JSON 结果. 待确认的建议仅在本机保存，个人备份只包含已采纳的标记.</p></details>
+    <details id="license-info"><summary>第三方许可</summary><pre id="license-text"></pre></details>
+  </div>
+  <div class="dfoot"><button data-close class="primary">知道了</button></div>
+</dialog>
+<dialog id="drawer"><div class="dhead"><h2 id="drawer-title">筛选</h2><button data-close class="close" aria-label="关闭">×</button></div><div id="drawer-content"></div></dialog>
+<template id="basket-drawing">
+  <svg viewBox="0 0 190 128" width="166" height="112" fill="none" aria-hidden="true">
+    <ellipse cx="97" cy="109" rx="60" ry="7.5" fill="#e1ebe6"/>
+    <path d="M44 62h100l10 35H36z" fill="#dbe7e0" stroke="#80a294" stroke-width="1.5"/>
+    <g transform="rotate(-12 93 69)">
+      <rect x="55" y="28" width="72" height="71" rx="4" fill="#f0f5ef" stroke="#64947e" stroke-width="1.6"/>
+      <path d="M65 40h50M65 48h29" stroke="#94afa0" stroke-width="1.8" stroke-linecap="round"/>
+    </g>
+    <g transform="rotate(7 102 59)">
+      <rect x="70" y="19" width="64" height="81" rx="4" fill="#fffefa" stroke="#356a58" stroke-width="1.7"/>
+      <path d="M82 35h23M82 43h40M82 68h40M82 76h26" stroke="#7eab95" stroke-width="2" stroke-linecap="round"/>
+      <path d="M111 19v15l5-3 5 3V19z" fill="#e4ad54"/>
+      <path d="M82 56h9m-4-4v8m14-6h10m-10 5h10" stroke="#49735e" stroke-width="1.65" stroke-linecap="round"/>
+    </g>
+    <path d="M36 78h35q4 0 5 4l2 5q1 3 5 3h23q4 0 5-3l2-5q1-4 5-4h36l-5 25q-1 5-6 5H47q-5 0-6-5Z" fill="#d3e6da" stroke="#427662" stroke-width="1.7"/>
+    <path d="M150 27v16m-8-8h16M32 41v10m-5-5h10" stroke="#d39740" stroke-linecap="round" stroke-width="2.1"/>
+  </svg>
+</template>

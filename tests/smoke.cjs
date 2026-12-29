@@ -1,0 +1,73 @@
+"use strict";
+// Offline browser regression with the public fixture only. No live API.
+const assert=require("node:assert/strict"),path=require("node:path"),fs=require("node:fs"),os=require("node:os");
+const {execFileSync}=require("node:child_process"),{pathToFileURL}=require("node:url");
+const {chromium}=require("playwright");
+async function run() {
+  if (!process.argv[2]) throw Error("Pass the built HTML");
+  const managed=path.join(os.homedir(),".local","ops","chrome-test","chrome.cjs");
+  const executablePath=fs.existsSync(managed)?execFileSync("node",[managed],{encoding:"utf8"}).trim():process.env.CHROME_FOR_TESTING;
+  if (!executablePath||!fs.existsSync(executablePath)) throw Error("Chrome for Testing is required");
+  const b=await chromium.launch({executablePath,headless:true});
+  try {
+    const ctx=await b.newContext({offline:true,acceptDownloads:true,viewport:{width:1280,height:860}});
+    const p=await ctx.newPage(),errors=[],external=[];
+    p.setDefaultTimeout(25000);
+    p.on("pageerror",e=>errors.push(e.message));
+    p.on("console",m=>{if(m.type()==="error")errors.push(m.text().slice(0,120));});
+    p.on("request",r=>{if(/^https?:/.test(r.url()))external.push(r.url());});
+    p.on("dialog",d=>d.accept());
+    const click=s=>p.locator(s).first().click(),txt=async s=>p.locator(s).first().innerText();
+    const wait=(sel,part)=>p.waitForFunction(([s,t])=>document.querySelector(s)?.innerText.includes(t),[sel,part]);
+    const ready=()=>p.waitForSelector("#results[aria-busy=false] .result-card");
+    const close=dialog=>click(dialog+" [data-close]");
+    const download=async sel=>{
+      const [d]=await Promise.all([p.waitForEvent("download"),click(sel)]);
+      const bytes=fs.readFileSync(await d.path());return {bytes,name:d.suggestedFilename()};
+    };
+    await p.goto(pathToFileURL(path.resolve(process.argv[2])).href);await ready();
+    assert.equal(await p.locator(".result-card").count(),6);
+    assert.equal(await p.locator(".formula-error").count(),0);
+    await click("#ai-open");await click("#ai-tag");await p.waitForSelector("#ai-samples input");
+    await click("#ai-manual summary");await click("#ai-copy");
+    const prompt=await p.inputValue("#ai-prompt"),batch=prompt.match(/EE-[0-9a-f-]+/)[0];
+    const items=[6,5,4,3,2,1].map(id=>({id,tags:["建议"+id]}));
+    await p.fill("#ai-paste",JSON.stringify({batch:"EE-other",items}));await click("#ai-parse");
+    await wait("#ai-state","不符");
+    await p.fill("#ai-paste",JSON.stringify({batch,items}));await click("#ai-parse");await wait("#ai-pending","6");
+    await click("#ai-none");await click("#ai-proposals input[type=checkbox]");
+    await p.locator("#ai-proposals .text").nth(1).fill("手动修订");
+    await click("#ai-accept");await wait("#ai-pending","5");
+    assert.equal(await p.locator("#ai-proposals input:checked").count(),0);
+    assert.equal(await p.locator("#ai-proposals .text").first().inputValue(),"手动修订");
+    await click("#ai-close");await ready();assert((await txt(".result-card .tags")).includes("建议1"));
+    for (const i of [4,2,0]) await p.locator(".pick").nth(i).click();
+    await click("#export");const {bytes,name}=await download("#save-bank");
+    assert(name.endsWith("3题.qdb"));assert.equal(bytes.subarray(0,15).toString(),"SQLite format 3");
+    await close("#send-dialog");
+    const sample={name:"sample.qdb",buffer:bytes,mimeType:"application/octet-stream"};
+    const open=async()=>{await p.setInputFiles("#files",sample);await wait("#load-box","新载入");await ready();};
+    await open();assert.equal(await p.locator(".result-card").count(),3);
+    assert((await txt(".source")).includes("sample"));
+    await click(".edit-tags");await p.fill("#tag-text","数量积，基础，随堂测");await click("#apply-tag");await ready();
+    for (const i of [2,0]) await p.locator(".pick").nth(i).click();
+    await click("#batch");await p.fill("#tag-text","周五");await click("#apply-tag");await ready();
+    await click('.tag-filter:has-text("基础")');await click('.tag-filter:has-text("周五")');await wait("#count","找到 1 题");
+    assert.equal(await txt("#basket-num"),"2");
+    await click("#save-list");await p.fill("#list-name","示例题单");await click("#keep-list");await wait("#list-notice","已保存");
+    await close("#lists-dialog");await click("#manage");
+    const result=JSON.parse((await download("#save-tags")).bytes.toString());
+    assert.equal(result.lists.length,1);assert.equal(result.entries.length,2);
+    assert.deepEqual(result.lists[0].items.map(item=>item.number),["3","1"]);
+    assert(!JSON.stringify(result).includes("已知函数"));
+    await close("#manage-dialog");await click("#clear-picks");
+    await p.reload();await ready();await open();await click("#lists");await click(".list-tools .muted");
+    assert((await txt(".basket-line small")).includes("#3"));assert.equal(await txt("#basket-num"),"2");
+    await p.setViewportSize({width:375,height:790});await click("#view-basket");await click("#export");
+    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),375);
+    await close("#send-dialog");await close("#drawer");
+    assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
+    console.log("PASS • offline browser, prompt round-trip, preview, export, order, tags, list recovery and narrow view");
+  } finally {await b.close();}
+}
+run().catch(e=>{console.error(e);process.exitCode=1;});

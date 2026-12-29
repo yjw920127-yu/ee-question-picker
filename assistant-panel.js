@@ -1,0 +1,359 @@
+"use strict";
+function makeAssistant({shelf,store,mark,earlier,known,dataRows,filtered,applyPlan,applyTags,note,button}) {
+  const modal=$("ai-dialog"),typed=$("ai-query-text"),services=Assistant.services;
+  const demo=new Map(),pending=new Map(),skipped=new Set(),draftEdits=new Map();
+  let saving=false,draftReady=true,editTimer;
+  let settings=null,mode="find",plan=null,busy=false,request=null,sequence=0,prepared=null,manual=null;
+  let candidates=[],edits=[],recoverable=true,scanCursor=new Map(),tally=0;
+  const queue=()=>shelf.practice?demo:pending;
+  const present=()=>new Map(dataRows().map(r=>[r.revision,r]));
+  const openItems=()=>{
+    const seen=present();
+    return [...queue()].filter(([id])=>seen.has(id)).map(([id,tags])=>({row:seen.get(id),tags}));
+  };
+  function state(msg="",problem=false,scroll=false) {
+    const el=$("ai-state");el.textContent=msg;el.hidden=!msg;el.classList.toggle("error",problem);
+    if (msg&&scroll) el.scrollIntoView({block:"nearest"});
+  }
+  function counts() {
+    const n=openItems().length;
+    $("ai-number").textContent=String(n);$("ai-number").hidden=!n;
+    $("ai-pending").textContent=n?"待确认（"+n+"）":"待确认";
+    $("ai-label").hidden=!dataRows().some(r=>!mark(r).tags.length);
+  }
+  function connection() {
+    $("ai-channel").textContent=settings?"本页已启用　"+new URL(settings.address).host+"　·　"+settings.model+"　·　按平台计费":
+      "未启用接口. 可以填写自己的 Key，或用下方手动复制方式.";
+    $("ai-settings").textContent=settings?"接口设置":"设置接口";
+    $("ai-disconnect").disabled=!settings;
+  }
+  function addressInfo() {
+    const config=services[$("ai-service").value];
+    $("ai-address-line").hidden=!!config.address;
+    $("ai-address").value=config.address;
+    $("ai-model").value=config.model;
+    updateTarget();
+  }
+  function updateTarget() {
+    let address="";
+    try {address=Assistant.endpoint($("ai-address").value);} catch {}
+    $("ai-destination").textContent=address?"只有你点发送时，Key 和预览的内容才会发往 "+address+" . 请确认这是你信任的服务.":
+      "支持允许浏览器跨域访问的 OpenAI 兼容 Chat Completions 接口，仅限 HTTPS.";
+  }
+  function configure(on) {
+    $("ai-config").hidden=!on;
+    $("ai-key").value="";
+    if (on) {
+      $("ai-body").scrollTop=0;$("ai-key").focus();
+    }
+  }
+  function disconnect() {
+    settings=null;$("ai-key").value="";connection();meter();
+  }
+  function activate() {
+    try {
+      const model=$("ai-model").value.trim(),key=$("ai-key").value.trim();
+      const address=Assistant.endpoint($("ai-address").value);
+      if (!model||!key||!/^[\x21-\x7e]+$/.test(key)||key.length<6||model.includes(key))
+        throw Error("请核对模型名称和 Key，不需要填写 Bearer 前缀.");
+      if ($("ai-service").value==="custom"&&!confirm("确认将本次 Key 用于 "+address+" ？请只使用你信任的接口，服务方会收到 Key 与发出的内容.")) return;
+      settings={address,model,key};configure(false);connection();state();meter();
+    } catch(e) {state(e.message,true,true);}
+  }
+  function resetCopy() {
+    manual=null;$("ai-prompt").value="";$("ai-paste").value="";$("ai-paste-area").hidden=true;
+  }
+  function invalidate() {
+    resetCopy();state();plan=null;$("ai-plan").hidden=true;meter();
+  }
+  function disable(on) {
+    busy=on;
+    for (const id of ["ai-config","ai-choose","ai-manual","ai-query","ai-review"]) $(id).inert=on;
+    for (const id of ["ai-settings","ai-find","ai-tag","ai-pending"]) $(id).disabled=on;
+    $("ai-cancel").hidden=!request;
+    meter();
+  }
+  function chosen() {return candidates.filter(r=>r.check.checked);}
+  function meter() {
+    const find=mode==="find",review=mode==="pending";
+    const entries=review?edits.filter(o=>o.check.checked):chosen();
+    const count=entries.length,batches=Math.ceil(count/10);
+    $("ai-send").hidden=review||!!plan||!!request;
+    $("ai-send").textContent=!settings?"设置接口":find?"发送找题需求":"确认发送 "+count+" 题";
+    $("ai-send").disabled=busy||!find&&!count;
+    $("ai-use").hidden=!plan;$("ai-accept").hidden=!review;
+    $("ai-accept").disabled=busy||!count;$("ai-accept").textContent="确认加到 "+count+" 题";
+    $("ai-decline").disabled=!count;
+    $("ai-meter").textContent=review?"只加到个人标记，原库只读.":find?plan?"关键词由 AI 建议，结果由本机筛选.":"1 次请求　·　不发题目":
+      count+" 题　·　"+entries.reduce((n,q)=>n+q.stem.length,0)+" 字符　·　最多 "+batches+" 次请求";
+  }
+  function entry(parent,heading,text,checked=true,math=false) {
+    const box=node("div",null,"ai-entry"),body=node("div"),check=node("input");
+    check.type="checkbox";check.checked=checked;check.setAttribute("aria-label",heading);
+    const label=node("label");label.append(node("strong",heading));
+    if (math) {
+      label.append(localMath(text));
+      const source=node("details");source.append(node("summary","查看要发送的题干原文"),node("span",text,"stem"));
+      body.append(source);
+    } else label.append(node("span",text,"stem"));
+    label.onclick=e=>{if (!window.getSelection()?.toString()) check.click();};
+    body.prepend(label);box.append(check,body);parent.append(box);
+    return {body,check};
+  }
+  function review() {
+    const items=openItems(),host=$("ai-proposals");
+    host.replaceChildren();edits=[];$("ai-review-tools").hidden=!items.length;
+    if (!items.length) host.append(node("p","当前题库没有待确认建议. 可以先到「建议标签」试一批.","hint"));
+    for (const {row,tags} of items) {
+      const heading=row.book+" · #"+row.id;
+      const saved=draftEdits.get(row.revision);
+      const {body,check}=entry(host,heading,row.plain.slice(0,170),saved?.checked??true);
+      const input=node("input",null,"text");input.type="text";input.value=saved?.text??tags.join("，");input.maxLength=300;
+      input.setAttribute("aria-label","修改 "+heading+" 的建议标签");
+      if (mark(row).tags.length) body.append(node("p","已有　"+mark(row).tags.join("、"),"hint"));
+      body.append(input);
+      const update=()=>{
+        draftEdits.set(row.revision,{text:input.value,checked:check.checked});meter();
+        clearTimeout(editTimer);editTimer=setTimeout(remember,230);
+      };
+      check.onchange=input.oninput=update;edits.push({row,check,input,body});
+    }
+    // The exact displayed question is read locally; no answer is appended to the review.
+    for (let first=0;first<edits.length;first+=10) {
+      const slice=edits.slice(first,first+10);
+      shelf.previews(slice.map(item=>item.row)).then(map=>{
+        for (const item of slice) {
+          const text=map.get(item.row.uid)?.stem,old=item.body.querySelector(".stem");
+          if (old&&old.isConnected&&text) old.replaceWith(localMath(text));
+        }
+      }).catch(()=>{});
+    }
+    meter();
+  }
+  function localPool() {
+    const scope=$("ai-scope").value;
+    const rows=scope==="basket"?[...shelf.selected.values()]:filtered();
+    return [...new Map(rows.filter(r=>!queue().has(r.revision)&&(scope==="basket"||!skipped.has(r.revision))&&
+      (scope!=="unmarked"||!mark(r).tags.length&&!earlier(r).length)).map(r=>[r.revision,r])).values()];
+  }
+  async function preview() {
+    const stamp=++sequence,host=$("ai-samples"),tip=$("ai-sample-tip");
+    candidates=[];host.replaceChildren();tip.textContent="正在本机读取题面…";invalidate();disable(true);
+    const limit=Number($("ai-limit").value),pool=localPool();
+    $("ai-retry").hidden=!dataRows().some(r=>skipped.has(r.revision));
+    let skippedCount=0;
+    try {
+      // Bound work before yielding to the teacher, even in an all-image chapter.
+      const key=[$("ai-scope").value,pool.length,pool[0]?.revision,pool.at(-1)?.revision].join("/");
+      const start=scanCursor.get(key)||0;
+      let inspected=start;
+      for (;inspected<pool.length&&inspected<start+Math.max(50,limit*3)&&candidates.length<limit;) {
+        const chunk=pool.slice(inspected,inspected+Math.min(10,limit-candidates.length));
+        const parts=await shelf.previews(chunk);
+        if (stamp!==sequence) return;
+        for (const r of chunk) {
+          inspected++;
+          const q=parts.get(r.uid),stem=q.stem?.trim();
+          if (!stem||stem.length>1400||q.notes.length||q.images.some(x=>x.field==="stem")||
+              /(?:见图|如图|图示|图中|下图|上图|配图|如表|[\\[]obj[0-9a-f]+|[\ue000-\uf8ff])/.test(stem)) {skippedCount++;continue;}
+          const {check}=entry(host,r.book+" · #"+r.id,stem,true,true);
+          check.onchange=invalidate;candidates.push({revision:r.revision,stem,check});
+        }
+      }
+      tip.textContent=(pool.length?"可选范围共 "+pool.length+" 题，":"没有待发送的题. ")+
+        (skippedCount?"已跳过 "+skippedCount+" 道配图、过长或信息不全的题. ":"")+
+        (shelf.practice?"示例标记只在本次页面保留.":"每组至多 10 题，每次调用最多请求 1536 个输出 token，实际费用按平台结算.");
+      if (inspected<pool.length||start) {
+        const next=inspected<pool.length?inspected:0;
+        tip.append(button(next?"换下一组":"回到第一组",()=>{scanCursor.set(key,next);preview();},"link"));
+      }
+    } catch(e) {state(e.message,true);}
+    finally {if (stamp===sequence) disable(false);}
+  }
+  function chooseTab(tab) {
+    if (busy) return;
+    mode=tab;invalidate();$("ai-body").scrollTop=0;
+    $("ai-manual").open=false;$("ai-manual").hidden=mode==="pending";
+    for (const name of ["find","tag","pending"]) $("ai-"+name).setAttribute("aria-pressed",String(name===mode));
+    $("ai-query").hidden=mode!=="find";$("ai-choose").hidden=mode!=="tag";$("ai-review").hidden=mode!=="pending";
+    if (mode==="tag") preview();
+    if (mode==="pending") review();
+    if (mode==="find") typed.focus();
+    meter();
+  }
+  function open(tab) {
+    if (modal.open) return;
+    configure(false);connection();counts();modal.showModal();
+    $("ai-scope").value=shelf.practice?"visible":"unmarked";
+    if (shelf.practice!==prepared) {$("ai-vocab").value="";$("ai-instruction").value="";prepared=shelf.practice;}
+    chooseTab(tab|| (openItems().length?"pending":"find"));
+  }
+  function dismiss() {
+    if (saving) return;
+    if (request) return state("发送进行中，先点「停止」再关闭.",true,true);
+    if (mode==="pending") {clearTimeout(editTimer);remember();}
+    ++sequence;disable(false);resetCopy();configure(false);
+    candidates=[];edits=[];$("ai-samples").replaceChildren();$("ai-proposals").replaceChildren();modal.close();
+  }
+  function messagesFor(rows) {
+    if (mode==="find") {
+      const text=typed.value.trim();if (!text) throw Error("请先写下想找的题目.");
+      return Assistant.prepare("find",text,[]);
+    }
+    if (!rows.length) throw Error("请选择要送给 AI 的题目.");
+    return Assistant.prepare("tag",$("ai-instruction").value.trim()||"标注核心知识点和解题方法.",splitTags($("ai-vocab").value),rows);
+  }
+  async function remember() {
+    counts();
+    if (shelf.practice||!draftReady) return;
+    const data=[...pending].map(([id,tags])=>[id,tags,draftEdits.get(id)]);
+    try {await store.put("ai-drafts",JSON.stringify(data));recoverable=true;}
+    catch {recoverable=false;}
+  }
+  async function restore() {
+    try {
+      const data=JSON.parse(await store.get("ai-drafts")||"[]");
+      for (const [id,tags,edit] of data) if (validId(id)&&Array.isArray(tags)&&tags.every(t=>typeof t==="string")) {
+        pending.set(id,splitTags(tags.join(",")));
+        if (typeof edit?.text==="string"&&edit.text.length<=300&&typeof edit.checked==="boolean") draftEdits.set(id,edit);
+      }
+    } catch {recoverable=false;draftReady=false;}
+    counts();
+  }
+  function showPlan(text) {
+    plan=Assistant.plan(text);
+    const box=$("ai-plan");box.replaceChildren();box.hidden=false;
+    box.append(node("b","本机按命中的词组数排序"));
+    for (const words of plan.groups) box.append(node("div",words.join(" / ")));
+    if (plan.exclude.length) box.append(node("div","排除　"+plan.exclude.join("、")));
+    meter();
+  }
+  async function digest(text,rows) {
+    if (mode==="find") {showPlan(text);return 0;}
+    const proposals=Assistant.suggestions(text,rows);
+    const accepted=proposals.filter(p=>p.tags.length);
+    const lookup=new Map(known().map(t=>[normalize(t),t]));
+    for (const {revision,tags} of accepted) queue().set(revision,uniqueTags(tags.map(t=>lookup.get(normalize(t))||t)));
+    for (const p of proposals) if (!p.tags.length) skipped.add(p.revision);
+    await remember();return accepted.length;
+  }
+
+  async function send() {
+    if (busy) return;
+    if (!settings) {configure(true);return;}
+    const rows=chosen(),find=mode==="find";
+    let completed=0,added=0,failed=false,reason="";
+    const max=find?1:Math.ceil(rows.length/10);
+    try {
+      if (!find&&!rows.length) throw Error("请勾选题目.");
+      const batches=Array.from({length:max},(_,i)=>rows.slice(i*10,i*10+10));
+      const prepared=batches.map(batch=>messagesFor(batch));
+      if (prepared.some(messages=>JSON.stringify(messages).includes(settings.key))) throw Error("发送内容中疑似含 Key，请先清除.");
+      if (!find&&!confirm("确认发给 "+new URL(settings.address).host+" 的 "+settings.model+"？本次 "+rows.length+" 道题干，最多 "+max+" 次调用，可能计费. 只生成建议，不改原库.")) return;
+      state();resetCopy();request=new AbortController();tally=0;disable(true);
+      for (const [i,batch] of batches.entries()) {
+        if (request.signal.aborted) throw Error("已停止.");
+        state("正在请求第 "+(i+1)+" / "+max+" 组…",false,true);
+        const timer=setTimeout(()=>request?.abort(),65000);
+        let answer;
+        try {answer=await Assistant.ask(settings,prepared[i],request.signal);}
+        finally {clearTimeout(timer);}
+        if (request.signal.aborted) throw Error("请求停止，服务方仍可能计费.");
+        tally+=answer.total;
+        added+=await digest(answer.text,batch);
+        completed+=find?1:batch.length;
+        for (const r of batch) r.check.checked=false;
+      }
+    } catch(e) {reason=e.message;failed=true;}
+    finally {request=null;disable(false);}
+    const usage=tally?" 平台报告共 "+tally+" tokens.":"";
+    if (!find&&completed) {
+      if (added) chooseTab("pending");
+      reason="已处理 "+completed+" 题，生成 "+added+" 道建议"+(completed>added?"，另有 "+(completed-added)+" 道信息不足":"")+". "+
+        (failed?"后续未完成，已保留返回成功的结果. ":"")+reason;
+    }
+    if (find&&plan) $("ai-plan").scrollIntoView({block:"nearest"});
+    state(reason+usage+(!find&&!recoverable?" 暂存失败，建议关闭前处理.":""),failed,true);
+  }
+  async function copyPrompt() {
+    if (busy) return;
+    try {
+      const rows=chosen().slice(0,10),messages=messagesFor(rows);
+      const id="EE-"+crypto.randomUUID().slice(0,10);
+      const prompt=messages[0].content+"\n请在返回的 JSON 最外层另加字段 batch，值为 "+JSON.stringify(id)+". 只返回 JSON.\n"+messages[1].content;
+      if (settings&&prompt.includes(settings.key)) throw Error("内容中疑似含 Key，未复制.");
+      manual={id,rows};
+      $("ai-prompt").value=prompt;$("ai-paste").value="";$("ai-paste-area").hidden=false;
+      try {await navigator.clipboard.writeText(prompt);
+        state("提示词已复制"+(mode==="find"?"，不含题目.":"，本组 "+rows.length+" 道题干.")+" 请粘回同一组的完整回复.",false,true);}
+      catch {$("ai-prompt").focus();$("ai-prompt").select();state("请手动复制选中的提示词，再粘回回复.",false,true);}
+    } catch(e) {state(e.message,true,true);}
+  }
+  async function readPaste() {
+    if (!manual||busy) return;
+    try {
+      const reply=$("ai-paste").value.trim().replace(/^\x60\x60\x60(?:json)?\s*/i,"").replace(/\s*\x60\x60\x60$/,"");
+      let parsed;try {parsed=JSON.parse(reply);} catch {throw Error("回复不是完整 JSON，请重新粘贴.");}
+      if (parsed?.batch!==manual.id) throw Error("回复与本次复制的题组不符，请核对批次标记.");
+      if (settings&&reply.includes(settings.key)) throw Error("回复中疑似含 Key，未采用.");
+      const rows=manual.rows;
+      const n=await digest(reply,rows);
+      for (const r of rows) r.check.checked=false;
+      resetCopy();$("ai-manual").open=false;
+      if (mode==="tag"&&n) chooseTab("pending");else meter();
+      const failed=mode!=="find"&&!recoverable;
+      state(mode==="find"?"已生成找题词，点下方按钮在本机筛选.":"收到 "+n+" 道建议，请核对后采纳."+
+        (failed?" 本机暂存失败，请在关闭页面前处理.":""),failed,true);
+    } catch(e) {state(e.message,true,true);}
+  }
+  async function resolve(accept) {
+    if (busy) return;
+    const chosenEdits=edits.filter(item=>item.check.checked);
+    if (!chosenEdits.length) return;
+    saving=true;disable(true);clearTimeout(editTimer);
+    try {
+      if (accept) {
+        const changes=chosenEdits.map(o=>({row:o.row,tags:splitTags(o.input.value)}));
+        if (changes.some(c=>!c.tags.length)) throw Error("请填写标签，或取消勾选不想采纳的题.");
+        const ok=await applyTags(changes);
+        if (!ok) throw Error("新标签只保留在页面中，请导出个人备份. 建议暂未清除.");
+      } else if (!confirm("放弃这 "+chosenEdits.length+" 题的建议？原有标签会保留.")) return;
+      for (const {row} of chosenEdits) {
+        queue().delete(row.revision);draftEdits.delete(row.revision);
+        if (!accept) skipped.add(row.revision);
+      }
+      for (const item of edits) if (!item.check.checked) draftEdits.set(item.row.revision,{text:item.input.value,checked:false});
+      await remember();review();
+      const message=(accept?"已追加标签到 ":"已放弃建议 ")+chosenEdits.length+" 道题."+(shelf.practice?" 示例只在本页试用.":"");
+      if (!openItems().length) {saving=false;dismiss();note(message);}
+      else state(message,false,true);
+    } catch(e) {state(e.message,true,true);}
+    finally {saving=false;disable(false);}
+  }
+  for (const tab of ["find","tag","pending"]) $("ai-"+tab).onclick=()=>chooseTab(tab);
+  $("ai-open").onclick=()=>open();
+  $("ai-label").onclick=()=>{
+    if ($("drawer").open) $("drawer").close();
+    open("tag");if (shelf.practice) {$("ai-scope").value="unmarked";preview();}
+  };
+  $("ai-settings").onclick=()=>configure($("ai-config").hidden);
+  $("ai-service").onchange=()=>{disconnect();addressInfo();};
+  $("ai-address").oninput=()=>{disconnect();updateTarget();};
+  $("ai-model").oninput=()=>{if (settings) disconnect();};
+  $("ai-disconnect").onclick=()=>{disconnect();state("已清除本页 Key.");};
+  $("ai-enable").onclick=activate;$("ai-config-close").onclick=()=>configure(false);
+  $("ai-scope").onchange=$("ai-limit").onchange=()=>{scanCursor.clear();preview();};
+  for (const id of ["ai-instruction","ai-vocab","ai-query-text"]) $(id).oninput=invalidate;
+  $("ai-reuse").onclick=()=>{$("ai-vocab").value=known().slice(0,15).join("，");invalidate();};
+  $("ai-retry").onclick=()=>{skipped.clear();scanCursor.clear();preview();};
+  function selectAll(value) {for (const o of edits) {o.check.checked=value;o.check.onchange();}meter();}
+  $("ai-all").onclick=()=>selectAll(true);
+  $("ai-none").onclick=()=>selectAll(false);
+  $("ai-close").onclick=dismiss;modal.oncancel=e=>{e.preventDefault();dismiss();};
+  $("ai-send").onclick=send;$("ai-cancel").onclick=()=>request?.abort();
+  $("ai-use").onclick=()=>{if (plan) {applyPlan(plan);dismiss();}};
+  $("ai-accept").onclick=()=>resolve(true);$("ai-decline").onclick=()=>resolve(false);
+  $("ai-copy").onclick=copyPrompt;$("ai-parse").onclick=readPaste;
+  addressInfo();connection();
+  return {restore,counts,busy:()=>!!request};
+}
