@@ -1,6 +1,6 @@
 # 从 EE 讲义里挑一份随堂练习
 
-**v0.3 本地试用版**可以直接打开讲义，题库为空也能用. 公开下载的 v0.2.0 只支持 `.qdb`.
+**[下载 v0.3.0 试用包](https://github.com/yjw920127-yu/ee-question-picker/releases/download/v0.3.0/EE-Picker-v0.3.0.zip)**，解压到固定位置，用 Chrome 或 Edge 打开 `EE-Picker.html`. 有旧版的老师请先从旧版导出个人备份，在新版「标签与备份」中导入.
 
 - **不用 AI**　打开文件 → 选题 → 排序 → 送回 EE. 全程离线.
 - **需要 AI 建议标签**　载入或导出后点「给这批题建议标签」→ 核对题干 → 用 Key 发送或复制给 WorkBuddy → 选词采纳.

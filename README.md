@@ -1,13 +1,13 @@
 # EE 选题助手
 
-**v0.3 本地试用版**可以记住 EduEditer（EE）的本地题库，下次打开就能搜. 题库为空也能从 `.wsd` 讲义选题. [教师上手指南](docs/teacher-quickstart.md)
+**v0.3.0 试用版**可以记住 EduEditer（EE）的本地题库，下次打开就能搜. 题库为空也能从 `.wsd` 讲义选题. [教师上手指南](docs/teacher-quickstart.md)
 
 - **不用 AI**　打开讲义或题库，按 EE 题类、关键词、来源或标签选题，排好顺序送回 EE. 全程离线，无需账号或 Key.
 - **用 AI 辅助**　载入或导出后点「给这批题建议标签」，先看题干，再决定发哪些题. 可以用自己的 API Key，也可以复制给 WorkBuddy. 采纳后才添加个人标签.
 
-公开下载的 v0.2.0 只支持 `.qdb` 章节题库.
+**从旧版升级**　先在旧网页的「标签与备份」导出个人备份，再用新版导入并打开原题库. 备份不含原题.
 
-**[下载 v0.2.0 试用包](https://github.com/yjw920127-yu/ee-question-picker/releases/download/v0.2.0/EE-Picker-v0.2.0.zip)**　·　[所有版本与更新说明](https://github.com/yjw920127-yu/ee-question-picker/releases)
+**[下载 v0.3.0 试用包](https://github.com/yjw920127-yu/ee-question-picker/releases/download/v0.3.0/EE-Picker-v0.3.0.zip)**　·　[所有版本与更新说明](https://github.com/yjw920127-yu/ee-question-picker/releases)
 
 本工具免费开源，由第三方独立维护，与 EduEditer 官方无隶属关系. 附 6 道自编示例，EE 软件和其他题库需自行准备. 请先备份原稿，确认有权使用相关材料.
 
@@ -24,7 +24,7 @@
 
 ## 不用 AI，直接选题
 
-用 Chrome 或 Edge 打开 v0.3 的 HTML 文件. 点「打开文件」→「选择题库或讲义」，选 `.wsd` 或 EE 的 QBank 目录里的 `.qdb`，可混选或拖入. 「选择题库文件夹」只读 `.qdb`，跳过 `$local.qdb`.
+用 Chrome 或 Edge 打开解压后的 `EE-Picker.html`. 点「打开文件」→「选择题库或讲义」，选 `.wsd` 或 EE 的 QBank 目录里的 `.qdb`，可混选或拖入. 「选择题库文件夹」只读 `.qdb`，跳过 `$local.qdb`.
 
 - **自动识别**只取正文里有 EE 试题标记的题，按原顺序载入. 普通标题、讲解和未标记的练习留在原稿. 若跳过第 2 题，本页仍显示 `#1`、`#3`，新题库按导出顺序重新编号.
 - **手动分题**按整段选题干、答案和解析，卷末答案可逐题补配. 「去掉手打题号」默认关闭，勾选后去掉题干首段开头的 `1.` 或 `1、` 等题号. 答案首段同号时也会去掉，解析保留. 关闭网页前请下载分好的 `.qdb`，助手不改写原讲义或原库.
