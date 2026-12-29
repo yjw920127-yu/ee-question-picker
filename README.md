@@ -2,7 +2,7 @@
 
 免费、开源的个人备课题库工具. 双击一个 HTML 文件，读本机的 EduEditer 章节题库，跨库检索，给同一道题贴多个标签，把题目排成题单，再送回 EE.
 
-**[下载 v0.1.0 试用包](https://github.com/yjw920127-yu/ee-question-picker/releases/download/v0.1.0/EE-Picker-v0.1.0.zip)**　·　[所有版本与更新说明](https://github.com/yjw920127-yu/ee-question-picker/releases)
+**[下载 v0.2.0 试用包](https://github.com/yjw920127-yu/ee-question-picker/releases/download/v0.2.0/EE-Picker-v0.2.0.zip)**　·　[所有版本与更新说明](https://github.com/yjw920127-yu/ee-question-picker/releases)
 
 这是独立维护的非官方工具，与 EduEditer 官方无隶属关系. 附带 6 道自编示例. EE 软件和其他题库需自行准备. 纯本机功能免费，不需要账号和 Key. 选用 AI 时，服务方可能按自己的规则收费.
 
@@ -10,9 +10,11 @@
 
 ![自编示例中的检索、自由标签和选题篮](docs/preview.png)
 
-## 本机预览版 v0.2
+## v0.2.0 试用版
 
-本分支在测试题头来源筛选、题单预览、部分勾选、符号检索、题图放大和可选的看图打标. 上方下载链接指向已发布的 v0.1.0. 本分支功能请以本机构建为准，操作步骤见[教师上手指南](docs/teacher-quickstart.md).
+新增题头来源筛选、题单预览、部分勾选、符号检索和题图放大. 看图打标为可选试验功能，默认关闭. 操作步骤见[教师上手指南](docs/teacher-quickstart.md).
+
+从旧版升级时，请先在旧网页导出个人备份，再在新版导入并重新选择原题库. 本版打开的是 `.qdb` 章节题库. 手里只有 `.wsd` 讲义的老师，请先在 EE 里将已试题化的题保存到章节题库. 预览有提示的图、公式和表格，请在 EE 中对照原稿核对.
 
 ## 给老师的三分钟试用
 
