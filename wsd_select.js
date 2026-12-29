@@ -234,7 +234,7 @@ function chooseHandout(label,info,submit) {
   $("wsd-summary").textContent="识别到 "+info.count+" 题"+(info.skipped?"，另有 "+info.skipped+" 题已跳过":"");
   $("wsd-save-action").textContent=(info.ignoredBody?"另有 "+info.ignoredBody+" 段非空正文未作为试题载入，标题、讲解等留在原讲义. ":"")+(info.count>300?
     "载入后逐题核对，分批选入选题篮，点「送回 EE」下载 .qdb，每次最多 300 题.":
-    "载入后逐题核对，点「另存本讲义题库」下载独立的 .qdb. 只要部分题目时，可选入选题篮后点「送回 EE」.");
+    "载入后逐题核对，点「另存整份」下载全部已载入的题. 只要部分题时，选入篮中再点「送回 EE」.");
   const warnings=$("wsd-warnings"),samples=$("wsd-samples");
   samples.replaceChildren();
   for (const sample of info.samples||[]) {

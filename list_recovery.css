@@ -1,0 +1,33 @@
+#recovery-dialog{width:min(820px,calc(100% - 28px))}
+#recovery-name+.hint{margin-top:4px}
+.recovery-work{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:20px;align-items:start}
+.recovery-line{display:flex;align-items:center;gap:8px;min-height:32px}
+.recovery-line button{flex:none}
+#recovery-progress,#recovery-position{color:var(--dark);font-size:14px;font-weight:600}
+#recovery-progress{line-height:32px}
+#recovery-keep{margin-left:auto}
+#recovery-slots{overflow:auto;max-height:49dvh;scrollbar-width:thin}
+#recovery-slots button,#recovery-results .recovery-hit{display:block;width:100%;text-align:left;overflow-wrap:anywhere;font-size:13px;padding:9px 11px}
+#recovery-slots button+button{margin-top:6px}
+#recovery-slots button[aria-pressed=true]{background:#edf6ef;border-color:#70a58c}
+#recovery-slots span,#recovery-results span{display:block;margin-top:3px;color:var(--accent);font-size:12px}
+#recovery-slots .recovery-empty{color:var(--amber)}
+#recovery-find .text{margin:0;line-height:1.5;padding:7px 10px}
+#recovery-count{margin:5px 0}
+#recovery-results .recovery-hit{border:0;border-radius:0;font-weight:400}
+#recovery-results .recovery-hit+.recovery-hit{border-top:1px solid var(--line)}
+#recovery-results .recovery-hit:disabled span{color:var(--quiet)}
+#recovery-results .recovery-hit:focus-visible,#recovery-slots button:focus-visible{outline-offset:-3px}
+#recovery-results .recovery-hit b{font-weight:550}
+#recovery-results .recovery-hit small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin-top:3px;font-size:13px}
+#recovery-question{max-height:41dvh;overflow:auto;scrollbar-width:thin;margin:5px 0 12px}
+#recovery-question .parts{font-size:16px;line-height:1.7}
+#recovery-ready{margin:0;color:var(--dark)}
+@media(max-width:640px){
+  .recovery-work{grid-template-columns:minmax(0,1fr);gap:10px}
+  #recovery-slots{max-height:17dvh}
+  #recovery-slots button{padding:6px 9px}
+  #recovery-results,#recovery-question{max-height:34dvh}
+  #recovery-dialog .dfoot{padding:10px 12px}
+  #recovery-dialog .dfoot button,.recovery-line button{font-size:13px;padding-inline:8px}
+}

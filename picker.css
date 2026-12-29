@@ -470,7 +470,16 @@ button.prior-source{color:#8c5a1a}
 }
 
 #handout-bar{padding:12px 14px;gap:12px;overflow-wrap:anywhere}
-#handout-bar > div{min-width:0}
+#handout-bar > div{min-width:0;flex:1}
+#handout-name{overflow-wrap:anywhere}
+#handout-select{display:block;width:100%;max-width:100%;margin:0 0 5px;border:1px solid #bdd2c4;border-radius:6px;background:white;color:var(--dark);font-size:13px;padding:5px 8px}
+#handout-bar #save-whole{flex:none}
+#batch-scope #batch-range{margin:-2px 0 8px;font-size:12.5px;line-height:1.55;color:#516b60}
+#batch-scope #batch-range.all-pages{color:#81501a}
+#pick-hits{font-size:13px}
+#pick-hits:disabled{cursor:default}
+#export-label{font-variant-numeric:tabular-nums}
+@media(max-width:640px){#handout-bar>div{width:100%}}
 #handout-bar button{text-decoration:none;background:#fff;border:1px solid #ccdfd3;color:var(--dark);font-size:13px;padding:7px 11px}
 #send-total{overflow-wrap:anywhere}
 @media(max-width:640px){#handout-bar{align-items:flex-start;flex-direction:column;gap:7px}}

@@ -1,0 +1,35 @@
+<dialog id="recovery-dialog" aria-labelledby="recovery-title">
+  <div class="dhead"><h2 id="recovery-title">手动补题</h2><button class="close" data-close aria-label="关闭">×</button></div>
+  <div class="dbody">
+    <h3 id="recovery-name"></h3>
+    <p class="hint">备份里没有旧题的题面和答案，无法还原旧题. 改版或重新分题后，答案可能错配或缺失，请核对原件. 原题单会保留，旧标签不会复制到新题.</p>
+    <div class="recovery-work">
+      <div>
+        <p id="recovery-progress" role="status"></p>
+        <div id="recovery-slots" aria-label="需要手动补题的位置"></div>
+      </div>
+      <div id="recovery-step">
+        <div class="recovery-line">
+          <b id="recovery-position"></b>
+          <button class="link" id="recovery-keep" hidden>保留已选</button>
+          <button class="link" id="recovery-clear" hidden>撤下此题</button>
+        </div>
+        <div id="recovery-find">
+          <div class="recovery-line">
+            <input type="search" id="recovery-search" class="text" autocomplete="off" placeholder="关键词、题库名或 #题号" aria-label="在本页题库中找题">
+            <button id="recovery-number">查原题号</button>
+          </div>
+          <p id="recovery-count" class="hint" role="status"></p>
+          <div id="recovery-results" class="sequence"></div>
+        </div>
+        <div id="recovery-preview" hidden>
+          <button class="link" id="recovery-back">返回查找</button>
+          <div id="recovery-question"></div>
+          <button class="primary" id="recovery-apply" disabled>选用这道题</button>
+        </div>
+      </div>
+      <p id="recovery-ready" class="soft-box" hidden>缺题已补齐. 请核对每个位置的新题来源，点对应位置可以改选.</p>
+    </div>
+  </div>
+  <div class="dfoot"><button data-close>取消</button><button id="recovery-finish" class="primary" disabled>按原序放入选题篮</button></div>
+</dialog>
