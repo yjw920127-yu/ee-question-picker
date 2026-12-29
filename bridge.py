@@ -14,6 +14,8 @@ import sqlite3
 import time
 
 import ee_local as ee
+import handout_stage
+import wsd_import
 
 # Only this fixed schema is created, never DDL or triggers from an input file.
 SCHEMA = """
@@ -73,13 +75,15 @@ _SCALAR_PAIR = re.compile(
 )
 
 
-def vector_signals(theme):
+def vector_signals(theme, *, header=None, stem=""):
     """Return only a compact indication of verified stem notation."""
     if not _VECTOR_CANDIDATE.search(theme):
         return []
     # The search hints are optional. A failed preview must not hide a whole bank.
     try:
-        stem = ee.read_one(("", theme, None))["stem"]
+        if not stem:
+            row = ("", theme, None)
+            stem = (ee.read_one(row, header=header) if header else ee.read_one(row))["stem"]
     except Exception:
         return []
     if not _VECTOR.search(stem):
@@ -105,9 +109,18 @@ def catalogue(path):
                 key = ""
             compatible = (key and i not in extra and theme[:4]==b"\x37\x08\x00\x02" and
                           (not answer or answer[:4]==b"\x37\x08\x00\x02"))
+            heading, ee_class, header = ee.catalogue_header(theme, r["plain"])
+            review_key, index_stem = ("", "")
+            if compatible and header:
+                review_key, index_stem = wsd_import.catalogue_hints(theme, header=header)
+            # Only a review hint for corrected answers. Never attach a mark,
+            # AI draft or saved list entry without a match on both streams.
+            stem_key = digest(b"ee-picker/stem\0" + theme) if compatible else ""
             r.update(revision=fingerprint, origin=key, compatible=bool(compatible),
-                     hasAnswer=bool(answer), size=len(theme)+len(answer), signals=vector_signals(theme),
-                     heading=ee.source_heading(theme, r["plain"]))
+                     hasAnswer=bool(answer), size=len(theme)+len(answer),
+                     signals=vector_signals(theme, header=header, stem=index_stem),
+                     heading=heading, eeClass=ee_class, stemKey=stem_key,
+                     reviewKey=review_key, indexStem=index_stem)
     return rows
 
 
@@ -205,10 +218,54 @@ def previews(path, numbers):
     return output
 
 
+# One review dialog at a time. Discard the source document after confirmation or cancel.
+_pending_handout = None
+
+
+def handout(req):
+    global _pending_handout
+    bank = req["bank"]
+    try:
+        if req["kind"] == "inspect-wsd":
+            _pending_handout = None
+            doc = handout_stage.Handout(Path(req["path"]).read_bytes())
+            overview = doc.overview()
+            _pending_handout = bank, doc
+            return overview
+        if req["kind"] == "cancel-wsd":
+            if _pending_handout and _pending_handout[0] == bank:
+                _pending_handout = None
+            return None
+        pending = _pending_handout
+        if not pending or pending[0] != bank:
+            raise ValueError("请重新打开要分题的讲义.")
+        items = pending[1].select(req["plan"])
+        size = handout_stage.write_book(req["path"], items, SCHEMA, identity, digest)
+        if "maxBytes" in req and size > req["maxBytes"]:
+            raise ValueError("分题后超过本次内存上限，请减少选择或分批载入.")
+        rows = catalogue(req["path"])
+        if (len(rows) != len(items) or any(
+                not r["compatible"] or r["id"] != str(item["number"]) or
+                r["revision"] != identity(item["theme"], item["answer"])
+                for r, item in zip(rows, items))):
+            raise ValueError("讲义分题回读不一致，未载入.")
+        for row, item in zip(rows, items):
+            if item.get("createdMarker"):
+                row["eeClass"] = 0  # A new EE number is not the teacher's original category.
+            if item.get("notice"):
+                row["handoutNote"] = item["notice"]
+        _pending_handout = None
+        return {"rows": rows, "size": size}
+    except ValueError as exc:
+        raise ee.ImportIssue(str(exc)) from exc
+
+
 def dispatch(msg):
     try:
         req=json.loads(msg)
-        if req["kind"]=="catalogue":
+        if req["kind"] in ("inspect-wsd", "load-wsd", "cancel-wsd"):
+            data=handout(req)
+        elif req["kind"]=="catalogue":
             data=catalogue(req["path"])
         elif req["kind"]=="questions":
             data=previews(req["path"],req["ids"])

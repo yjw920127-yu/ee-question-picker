@@ -14,6 +14,10 @@ from ee_local import Question
 import wsd
 
 
+def sheet(axis_font=14):
+    return {"fontsheet": {"fonts": {1: {}, axis_font: {}}}}
+
+
 def label(value):
     return {"lines": [{"chars": tuple(map(ord, value)), "styles": [1]*len(value), "objs": []}]}
 
@@ -60,7 +64,7 @@ class NativeDrawingTest(unittest.TestCase):
     def test_whole_diagram_is_an_inert_document(self):
         drawing = sample()
         saved = copy.deepcopy(drawing)
-        raw = render_canvas(drawing, {})
+        raw = render_canvas(drawing, sheet())
         root = ET.fromstring(raw)
         self.assertEqual(drawing, saved)
         self.assertEqual(root.tag, "{http://www.w3.org/2000/svg}svg")
@@ -72,6 +76,15 @@ class NativeDrawingTest(unittest.TestCase):
         self.assertNotIn("href=", raw)
         self.assertNotIn("<script", raw)
 
+    def test_axis_font_is_local_and_must_resolve(self):
+        drawing = sample()
+        baseline = render_canvas(drawing, sheet())
+        self.assertTrue(baseline)
+        self.assertIsNone(render_canvas(drawing, {}))
+        drawing["shapes"][0]["seg"]["w68"] = 46
+        self.assertIsNone(render_canvas(drawing, sheet()))
+        self.assertEqual(render_canvas(drawing, sheet(46)), baseline)
+
     def test_affine_transform_and_padding(self):
         shape = line((0, 0, 2000, 0))
         shape["seglists"][0][0]["matrix"] = (0, 1, -1, 0, 10, 200)
@@ -82,17 +95,17 @@ class NativeDrawingTest(unittest.TestCase):
 
     def test_question_preserves_option_and_warning(self):
         question = Question()
-        question.picture({"canvas": sample()}, {}, "stem", "C")
+        question.picture({"canvas": sample()}, sheet(), "stem", "C")
         picture, = question.images
         self.assertEqual((picture["field"], picture["option"]), ("stem", "C"))
         prefix, data = picture["data"].split(",", 1)
         self.assertEqual(prefix, "data:image/svg+xml;base64")
-        self.assertEqual(base64.b64decode(data).decode(), render_canvas(sample(), {}))
+        self.assertEqual(base64.b64decode(data).decode(), render_canvas(sample(), sheet()))
         self.assertIn("核对", "".join(question.notes))
         invalid = sample()
         invalid["shapes"].append({"shape": "Unknown"})
         fallback = Question()
-        fallback.picture({"canvas": invalid}, {}, "stem")
+        fallback.picture({"canvas": invalid}, sheet(), "stem")
         self.assertEqual(fallback.images, [])
         self.assertTrue(fallback.notes)
 
@@ -121,7 +134,7 @@ class NativeDrawingTest(unittest.TestCase):
                       dict(arc(), matrix=(math.nan, 0, 0, 1, 0, 0)),
                       dict(arc(), matrix=(0, 0, 0, 0, 0, 0)), {"shape": "Unknown"}):
             with self.subTest(shape=other["shape"]):
-                self.assertIsNone(render_canvas({"shapes": [line((0, 0, 1, 2)), other]}, {}))
+                self.assertIsNone(render_canvas({"shapes": [line((0, 0, 1, 2)), other]}, sheet()))
         self.assertIsNone(render_canvas({"shapes": []}, {}))
         self.assertIsNone(render_canvas({"shapes": [arc()] * 513}, {}))
 

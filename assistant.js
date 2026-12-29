@@ -34,6 +34,7 @@ const Assistant=(()=>{
       bytes.startsWith(type==="png"?"iVBORw0KGgo":"/9j/");
   }
   function sample(q,images=false) {
+    if (q?.indexOnly) return {skip:"仅有索引，请先查看原题"};
     const stem=q.stem?.trim(),pictures=q.images.filter(p=>p.field==="stem");
     if (!stem||stem.length>1400||/(?:[\\[]obj[0-9a-f]+|<U\+[0-9a-f]+>|[\ue000-\uf8ff\ufffd])/i.test(stem))
       return {skip:"题干过长或缺字"};
@@ -124,10 +125,14 @@ const Assistant=(()=>{
     }
     return out.sort((a,b)=>a.id-b.id);
   }
+  function outputLimit({address,model}) {
+    // An ordinary search suggestion on this route exceeded 1536 output tokens.
+    return address===services.zen.address&&model==="tencent/hy4.1-flash"?4096:1536;
+  }
   async function ask(settings,messages,signal) {
     const {address,model,key}=settings;
     const vision=Array.isArray(messages[1].content);
-    const body={model,messages,max_tokens:1536};
+    const body={model,messages,max_tokens:outputLimit(settings)};
     let response;
     try {
       response=await fetch(address,{method:"POST",redirect:"error",credentials:"omit",referrerPolicy:"no-referrer",cache:"no-store",
@@ -150,5 +155,5 @@ const Assistant=(()=>{
     const tokens=data.usage?.total_tokens;
     return {text,total:Number.isSafeInteger(tokens)&&tokens>0?tokens:0};
   }
-  return {services,endpoint,sample,raster,batches,prepare,plan,score,suggestions,ask};
+  return {services,endpoint,sample,raster,batches,prepare,plan,score,suggestions,ask,outputLimit};
 })();

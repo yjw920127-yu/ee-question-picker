@@ -40,6 +40,31 @@ class TestBridge(unittest.TestCase):
         with self.assertRaises(ee.ImportIssue):
             bridge.previews(SAMPLE, ["4", "20"])
 
+    def test_index_preview_and_hints_share_the_catalogue_decode(self):
+        with patch.object(ee.wsd, "read_stylesheet", wraps=ee.wsd.read_stylesheet) as read, \
+                patch.object(ee, "payload", wraps=ee.payload) as decode:
+            rows = bridge.catalogue(SAMPLE)
+            self.assertEqual(read.call_count, len(rows))
+            self.assertEqual(decode.call_count, len(rows))
+        with ee.connection(SAMPLE) as db:
+            expected = [bridge.wsd_import.review_key(theme)
+                        for theme, in db.execute("SELECT theme FROM db_bank ORDER BY id")]
+        self.assertTrue(all(expected))
+        self.assertEqual([r["reviewKey"] for r in rows], expected)
+        self.assertIn(r"$f(x)=\frac{x+1}{x-2}$", rows[0]["indexStem"])
+        self.assertIn(r"$x\in [1,2)$", rows[1]["indexStem"])
+        self.assertIn("\nA. $-2$", rows[2]["indexStem"])
+        self.assertIn("D. $4$", rows[2]["indexStem"])
+        self.assertEqual([r["plain"] for r in rows], [r["plain"] for r in ee.catalogue(SAMPLE)])
+
+    def test_failed_index_rendering_preserves_search_and_review(self):
+        with patch.object(bridge.wsd_import._IndexText, "add", side_effect=ValueError):
+            rows = bridge.catalogue(SAMPLE)
+        for before, row in zip(self.items, rows, strict=True):
+            self.assertEqual(row["indexStem"], "")
+            for key in ("plain", "heading", "signals", "revision", "stemKey", "reviewKey"):
+                self.assertEqual(row[key], before[key])
+
     def test_source_heading_uses_the_first_paragraph(self):
         self.assertTrue(all(r["heading"] == "" for r in self.items))
         with ee.connection(SAMPLE) as db:
@@ -52,6 +77,11 @@ class TestBridge(unittest.TestCase):
         self.assertTrue(ee.read_one((plain, amended, None))["stem"].startswith(heading))
         self.assertEqual(ee.source_heading(amended, plain), heading)
         self.assertEqual(ee.source_heading(theme, heading + plain), "")
+        # A readable header survives even if the last object is incomplete.
+        truncated = amended[:-1]
+        title, _, header = ee.catalogue_header(truncated, plain)
+        self.assertEqual(title, heading)
+        self.assertEqual(bridge.wsd_import.review_key(truncated, header=header), "")
 
     def test_source_heading_plain_fallback_is_anchored(self):
         heading = "【2027届】【青禾中学期末】"
@@ -174,6 +204,9 @@ class TestBridge(unittest.TestCase):
         new = bridge.catalogue(changed)
         self.assertEqual(self.items[0]["origin"], new[0]["origin"])
         self.assertNotEqual(self.items[0]["revision"], new[0]["revision"])
+        self.assertEqual(self.items[0]["stemKey"], new[0]["stemKey"])
+        self.assertEqual(self.items[0]["reviewKey"], new[0]["reviewKey"])
+        self.assertNotEqual(self.items[0]["stemKey"], new[1]["stemKey"])
         self.assertEqual(self.items[1]["revision"], new[1]["revision"])
 
 

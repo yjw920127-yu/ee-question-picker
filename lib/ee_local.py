@@ -70,38 +70,61 @@ def catalogue(path):
 _HEAD = re.compile(r"^\s*((?:[（(【\[〔〖［][^）)】\]〕〗］\n]{1,42}[）)】\]〕〗］]\s*){1,3})")
 
 
-def source_heading(theme, plain=""):
+def catalogue_header(theme, plain=""):
+    """Read catalogue hints even if a later object cannot be decoded."""
     text = plain or ""
+    ee_class = 0
+    header = None
     if theme[:4] == b"\x37\x08\x00\x02":
         try:
             stream = wsd.R(theme, 4, 0x2000837)
-            wsd.read_stylesheet(stream, {})
+            sheet = wsd.read_stylesheet(stream, {})
+            header = (sheet, stream.p)
+            styles = sheet.get("parastyles", {})
             if stream.u16():
-                # Role, paragraph style, then the base style of esText.
-                stream.raw(6)
+                # Only the referenced stem style carries EE's question class.
+                # Read it before any optional formula or heading preview.
+                stream.u16()  # paragraph index
+                flags = styles.get(stream.u16(), {}).get("flags", 0)
+                marker = (flags >> 16) & 0xff
+                if flags & 15 == 8 and marker in (1, 2, 3):
+                    ee_class = marker
+                stream.u16()  # base style of esText
                 size = stream.i32()
                 if not 0 <= size <= 2_000_000:
-                    return ""
+                    return "", ee_class, header
                 text = stream.raw(2 * min(size, 138)).decode("utf-16le", "replace")
                 text = text.lstrip(" \r\n\t\u3000\ufeff\u200b\x05")
                 # A leading EE equation object can itself contain the heading.
                 prefix = _HEAD.match(text)
                 if text.startswith("\x08") or (prefix and "\x08" in prefix[1]):
-                    text = read_one((plain, theme, None))["stem"][:180]
+                    text = read_one((plain, theme, None), header=header)["stem"][:180]
                     text = re.sub(r"\\text\{([^{}]*)\}", r"\1", text.replace("$", ""))
                     text = text.replace(r"\cdot", "·").replace(r"\left", "").replace(r"\right", "")
         except Exception:
             # The header index is optional, just like the math hints.
             text = plain or ""
     match = _HEAD.match(text)
-    return match[1].strip() if match else ""
+    return (match[1].strip() if match else ""), ee_class, header
 
 
-def payload(blob):
+def source_info(theme, plain=""):
+    return catalogue_header(theme, plain)[:2]
+
+
+def source_heading(theme, plain=""):
+    return source_info(theme, plain)[0]
+
+
+def payload(blob, *, header=None):
     if not isinstance(blob, bytes) or len(blob) < 6 or struct.unpack_from("<I", blob)[0] != 0x2000837:
         raise ImportIssue("尚不支持这版 EE 题目，请在原软件中核对.")
     r, ctx = wsd.R(blob, 4, 0x2000837), {"keep_raw": True}
-    sheet = wsd.read_stylesheet(r, ctx)
+    if header is None:
+        sheet = wsd.read_stylesheet(r, ctx)
+    else:
+        sheet, r.p = header
+        ctx["ss"] = sheet
     count = r.u16()
     if count > 2500:
         raise ImportIssue("这道题的段落过多.")
@@ -348,12 +371,12 @@ class Question:
                 "notes": self.notes, "images": self.images}
 
 
-def read_one(row, original=False):
+def read_one(row, original=False, *, header=None):
     plain, theme, answer = row
     wsd.TRACE.clear()
     q = Question()
     try:
-        parts, sheet = payload(theme)
+        parts, sheet = payload(theme, header=header)
         for _role, para in parts:
             q.add(para, sheet, "stem")
         caution = "选项附近有配图，请核对图与选项的对应关系"

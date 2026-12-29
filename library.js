@@ -88,14 +88,17 @@ function combineLists(local,additional) {
   return next;
 }
 // A source and a number help locate a missing item. They never prove identity.
+const sourceName=name=>/\.wsd$/i.test(name)?name:name+".qdb";
+function preferOccurrence(options,origin,atPosition) {
+  return options.find(atPosition)||options.find(r=>origin&&r.origin===origin)||options[0];
+}
 function resolveList(items,byRevision,origins,opened) {
   return items.map(({source,number,revision,origin})=>{
     const options=byRevision.get(revision)||[];
-    const row=options.find(r=>r.fileBase===source&&r.id===number)||
-      options.find(r=>origin&&r.origin===origin)||options[0];
+    const row=preferOccurrence(options,origin,r=>r.fileBase===source&&r.id===number);
     if (row) return {row,source,number};
     const missing=origin&&origins.has(origin)?"原题或答案有变化，请核对旧版.":
-      opened.has(source)?"已打开同名题库，未找到原题.":"请打开 "+source+".qdb";
+      opened.has(source)?"已打开同名题库，未找到原题.":"请打开 "+sourceName(source);
     return {row:null,source,number,missing};
   });
 }
@@ -136,14 +139,14 @@ function makeStore() {
     remove:key=>request("readwrite",s=>s.delete(key)),
   };
 }
-// Directory information disambiguates sibling files for this session only.
+// Preserve the original relative path as well as the normalized comparison key.
 const sourceFolders=new WeakMap();
 function inFolder(file,parts) {sourceFolders.set(file,parts);return file;}
 function bookInfo(file) {
   const parts=sourceFolders.get(file)??(file.webkitRelativePath||"").split("/").slice(1,-1);
   const basename=file.name.replace(/\.qdb$/i,"");
   const label=parts.length?basename+" · "+parts.at(-1):basename;
-  return {basename,label,slot:normalize([...parts,file.name].join("/"))};
+  return {basename,label,parts:[...parts],slot:normalize([...parts,file.name].join("/"))};
 }
 // Formula evidence is for discovery only. It never becomes a personal tag.
 const formulaTerms=new Map();
@@ -207,7 +210,7 @@ function rowFrom(r,book) {
   const path=r.directory.replace(/\0/g,"").trim();
   const full=r.plain.replace(/\0/g,"").trim();
   return {...r,notation:notation(r),book:book.label,fileBase:book.basename||book.label,bank:book.id,uid:book.id+"/"+r.id,directory:path,plain:full,
-    plainKey:normalize(full),pathKey:normalize(book.label+" "+path),numberKey:normalize(r.id)};
+    plainKey:normalize(full),pathKey:normalize(book.label+" "+path),numberKey:normalize(r.id),indexOnly:!!book.indexOnly};
 }
 function makeShelf() {
   const books=[],selected=new Map(),cache=new Map();
@@ -219,67 +222,216 @@ function makeShelf() {
   async function forget(ids) {
     if (ids.length) await eeRuntime.run({kind:"drop",ids});
   }
-  async function load(files,onprogress) {
-    const loaded=[],reports=[],refreshed=[];
-    let bytes=books.reduce((n,b)=>n+b.size,0);
+  function leavePractice() {
+    books.length=0;selected.clear();cache.clear();practice=false;
+  }
+  async function mount(entries) {
+    // Two saved locations may temporarily contain identical copies after a restore.
+    const added=[],opened=new Set(books.filter(b=>!b.indexOnly).map(b=>b.hash)),slots=new Set(books.map(b=>b.slot));
+    for (const entry of entries) {
+      if (!entry.rows.length||opened.has(entry.hash)||slots.has(entry.slot)) continue;
+      const book={...entry,id:++serial,handout:false,indexOnly:true};
+      book.rows=entry.rows.map(r=>rowFrom(r,book));
+      added.push(book);slots.add(book.slot);
+    }
+    if (added.length&&practice) leavePractice();
+    books.push(...added);
+    return added;
+  }
+  function unmount() {
+    for (let i=books.length-1;i>=0;i--) if (books[i].indexOnly) books.splice(i,1);
+    for (const [revision,row] of selected) if (row.indexOnly) selected.delete(revision);
+    if (!books.length) {books.push(example);practice=true;}
+  }
+  // Only files present in the worker count towards the open-file limits.
+  const fileLimit=128*1024*1024,sizeError="超过本次内存上限，请分批选库.";
+  function capacity(file,old,added=[]) {
+    const active=[...books,...added].filter(b=>b!==example&&b!==old&&!b.indexOnly);
+    const bytes=active.reduce((n,b)=>n+b.size,0);
+    const available=Math.min(fileLimit,240*1024*1024-bytes);
+    if (file.size>available) throw Error(sizeError);
+    if (active.length>=80) throw Error("超出 80 份上限.");
+    return available;
+  }
+  async function contents(file) {
+    if (file.size>fileLimit) throw Error(sizeError);
+    const data=new Uint8Array(await file.arrayBuffer());
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",data)),v=>v.toString(16).padStart(2,"0")).join("");
+    return {data,hash};
+  }
+  function requireIndex(book) {
+    if (!books.includes(book)||!book.indexOnly) throw Error("该索引已移除或题库已打开，请重新选择.");
+  }
+  async function unlock(book,data) {
+    requireIndex(book);
+    await eeRuntime.run({kind:"attach",bank:book.id},data);
+    book.indexOnly=false;
+    for (const row of book.rows) row.indexOnly=false;
+    return book;
+  }
+  async function attach(book,file) {
+    requireIndex(book);
+    capacity(file);
+    const {data,hash}=await contents(file);
+    if (hash!==book.hash) throw Error("文件内容与索引不一致，请选择原题库文件.");
+    return unlock(book,data);
+  }
+  async function unpackHandout(file,id,data,maxBytes) {
+    const meta=await eeRuntime.run({kind:"inspect-wsd",bank:id},data);
+    let loaded;
+    try {
+      loaded=await chooseHandout(file.name,meta,async plan=>{
+        const result=await eeRuntime.run({kind:"load-wsd",bank:id,plan,maxBytes});
+        const manual=plan.mode==="manual";
+        return {...result,manual,skipped:manual?0:meta.skipped,ignoredBody:manual?0:meta.ignoredBody,
+          warnings:(manual?meta.documentWarnings:meta.warnings)||[]};
+      });
+      return loaded;
+    } finally {if (!loaded) await eeRuntime.run({kind:"cancel-wsd",bank:id});}
+  }
+  function relocate(book,location) {
+    Object.assign(book,location);
+    for (const row of book.rows) {
+      row.book=book.label;row.fileBase=book.basename;
+      row.pathKey=normalize(book.label+" "+row.directory);
+    }
+  }
+  async function load(files,onprogress,{remember=false,resolveLocation,saved=[]}={}) {
+    const loaded=[],reports=[],refreshed=[],remembered=[],retired=[];
+    const supplied=new Set(files.map(f=>bookInfo(f).slot));
+    let cancelled=0;
     for (const [k,f] of files.entries()) {
-      if (!/\.qdb$/i.test(f.name)||/^\$local\.qdb$/i.test(f.name)) {
-        if (!/^\$local\.qdb$/i.test(f.name)) reports.push(f.name+" 不是章节题库.");
+      if (!/\.(?:qdb|wsd)$/i.test(f.name)||/^\$local\.qdb$/i.test(f.name)) {
+        if (!/^\$local\.qdb$/i.test(f.name)) reports.push(f.name+" 不是 .qdb 章节题库或 .wsd 讲义.");
         continue;
       }
-      const {label,basename,slot}=bookInfo(f);
-      const old=practice?null:books.find(b=>b.slot===slot);
-      if (f.size>128*1024*1024||bytes+f.size-(old?.size||0)>240*1024*1024) {reports.push(f.name+" 超过本次内存上限，请分批选库.");continue;}
-      if (!old&&loaded.length+(practice?0:books.length)>=80) {reports.push(f.name+" 超出 80 份上限.");continue;}
-      const id=++serial;
-      onprogress("在本机读取 "+(k+1)+" / "+files.length+"　"+f.name);
+      const location=bookInfo(f),{label,slot}=location,handout=/\.wsd$/i.test(f.name);
+      if (!handout) Object.assign(location,{fileName:f.name,modified:f.lastModified||0});
+      const save=remember&&!handout;
+      let old=practice?null:books.find(b=>b.slot===slot);
       try {
-        const data=new Uint8Array(await f.arrayBuffer());
-        const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",data)),v=>v.toString(16).padStart(2,"0")).join("");
-        if ([...books,...loaded].some(b=>b.hash===hash)) {reports.push(f.name+" 已打开，跳过相同的文件.");continue;}
-        if ([...loaded,...refreshed].some(b=>b.slot===slot)) {
+        onprogress("在本机读取 "+(k+1)+" / "+files.length+"　"+f.name);
+        const {data,hash}=await contents(f);
+        const batch=[...loaded,...refreshed,...remembered];
+        let separate=false;
+        if (!handout&&resolveLocation&&(!old||!location.parts.length)) {
+          // A single-file picker does not supply the chapter's old directory.
+          // A matching name is a reason to ask, never proof of a replacement.
+          // After “remove from this page”, the saved locations still exist. Match
+          // them without mounting unrelated chapters or changing the saved index.
+          const taken=new Set([...books,...batch].map(b=>b.slot));
+          const known=[...books,...saved.filter(b=>!taken.has(b.slot))];
+          const choices=known.filter(b=>b.fileName&&!b.handout&&!batch.includes(b)&&
+            (b.slot===slot||!supplied.has(b.slot))&&normalize(b.fileName)===normalize(f.name));
+          if (!old&&choices.length===1&&choices[0].hash===hash&&!books.includes(choices[0])) {
+            location.slot=choices[0].slot;location.label=choices[0].label;
+          } else if ((!old||choices.length>1)&&choices.some(b=>b.hash!==hash)) {
+            const chosen=await resolveLocation(f,choices,save);
+            if (chosen===false) {reports.push(f.name+" 已取消更新，原有题库保留.");continue;}
+            if (chosen&&choices.includes(chosen)) {
+              // An unqualified name can already belong to the other edition.
+              // Preserve the teacher's choice, but read from the newly picked file.
+              if ((old&&old!==chosen)||!save) {
+                location.slot=chosen.slot;location.label=chosen.label;
+              }
+              old=books.includes(chosen)?chosen:null;
+              if (!old) separate=true; // Saved only. Never drop a different open copy.
+            } else {
+              separate=true;
+              if (known.some(b=>b.slot===slot)) {
+                let n=2;
+                while ([...known,...batch].some(b=>b.slot===slot+"#"+n)) n++;
+                location.slot=slot+"#"+n;
+                location.label=label+"（另存 "+n+"）";
+                old=null;
+              }
+            }
+          }
+        }
+        // Preserve the first copy in a batch, but still refresh each known location.
+        if (save&&!separate&&batch.some(b=>b.hash===hash&&(!old||b===old))) continue;
+        if (batch.some(b=>b.slot===slot)) {
           reports.push(f.name+" 本批有多个同名题库，请按文件夹打开，或先重命名副本.");continue;
         }
-        const info={id,label,slot,basename,hash,size:f.size};
-        const rows=await eeRuntime.run({kind:"catalogue",bank:id},data);
+        // When updating an occupied location, a matching copy elsewhere
+        // cannot stand in for the version that the user chose to replace.
+        let same;
+        if (!handout&&old?.hash===hash) same=old;
+        else if (!separate&&!old) same=[...books,...loaded].find(b=>b.hash===hash&&!(handout&&old===b));
+        if (same) {
+          if (!handout&&same.indexOnly) {
+            capacity(f,null,loaded);
+            refreshed.push(await unlock(same,data));
+          } else if (!save) reports.push(f.name+" 已打开，跳过相同的文件.");
+          if (save) {
+            // The page may already have the new revision while the saved
+            // location still points to the edition the teacher replaced.
+            if (same.slot!==location.slot) retired.push(same.slot);
+            relocate(same,location);remembered.push(same);
+          }
+          continue;
+        }
+        const available=capacity(f,old,loaded);
+        const id=++serial,info={id,...location,hash,size:f.size,handout,indexOnly:false};
+        let rows;
+        if (handout) {
+          const imported=await unpackHandout(f,id,data,available);
+          if (!imported) {cancelled++;continue;}
+          rows=imported.rows;
+          Object.assign(info,{size:imported.size,manual:imported.manual,
+            skipped:imported.skipped,ignoredBody:imported.ignoredBody,warnings:imported.warnings});
+        } else rows=await eeRuntime.run({kind:"catalogue",bank:id},data);
         if (!rows.length) {reports.push(f.name+" 没有题目.");await forget([id]);continue;}
         info.rows=rows.map(r=>rowFrom(r,info));
         if (old) {
-          const incoming=new Map(info.rows.map(r=>[r.revision,r]));
           const prior=[...selected.values()].filter(r=>r.bank===old.id);
+          const choices=new Map(prior.map(r=>[r.revision,[]]));
+          // Keep only exact revisions. Put the replacement first for ties, and exclude the retiring book.
+          if (prior.length) for (const book of [info,...books,...loaded]) {
+            if (book===old) continue;
+            for (const row of book.rows) choices.get(row.revision)?.push(row);
+          }
+          const incoming=new Map();
+          for (const r of prior) {
+            const match=preferOccurrence(choices.get(r.revision),r.origin,c=>c.bank===info.id&&c.id===r.id);
+            if (match) incoming.set(r.revision,match);
+          }
           const missing=prior.filter(r=>!incoming.has(r.revision));
           const numbers=missing.map(r=>"#"+r.id).join("、");
-          const msg="已打开同名题库「"+label+"」，本次文件内容不同. 换用新文件？"+
+          const msg=(handout?"已载入同名讲义「"+label+"」，换用本次分题结果？":"已打开同名题库「"+old.label+"」，本次文件内容不同. 换用新文件？")+
             (missing.length?"选题篮中 "+missing.length+" 道题有变化或缺失（"+numbers+"），将移出篮子，其他题保留. 可以取消并先存为题单.":"未变的选题会保留.")+
             " 若为两个不同题库，请取消并重命名其中一份副本.";
           if (!confirm(msg)) {await forget([id]);reports.push(f.name+" 保留原先打开的版本.");continue;}
-          await forget([old.id]);books[books.indexOf(old)]=info;
+          if (!old.indexOnly) await forget([old.id]);
+          if (old.slot!==info.slot) retired.push(old.slot);
+          books[books.indexOf(old)]=info;
           for (const r of prior) {
             if (incoming.has(r.revision)) selected.set(r.revision,incoming.get(r.revision));
             else selected.delete(r.revision);
           }
           if (missing.length) reports.push("已从选题篮移出「"+label+"」的 "+numbers+"，请核对新版后重新选入.");
-          bytes+=f.size-old.size;cache.clear();refreshed.push(info);
-        } else {bytes+=f.size;loaded.push(info);}
+          cache.clear();refreshed.push(info);
+        } else loaded.push(info);
       } catch(e) {reports.push(f.name+"　"+e.message);}
     }
-    if (!loaded.length&&!refreshed.length)
-      return {loaded,reports:reports.length?reports:["未找到章节题库. 请选 .qdb 文件，略过 $local.qdb."]};
+    if (!loaded.length&&!refreshed.length&&!remembered.length)
+      return {loaded,remembered,retired,cancelled,reports:reports.length||cancelled?reports:["请选择 .qdb 章节题库或 .wsd 讲义，略过 $local.qdb."]};
     if (practice) {
       if (demoReady) await forget([example.id]);
-      books.length=0;selected.clear();cache.clear();practice=false;demoReady=false;
+      leavePractice();demoReady=false;
     }
     books.push(...loaded);
-    return {loaded:[...loaded,...refreshed],reports};
+    return {loaded:[...loaded,...refreshed],remembered,retired,reports,cancelled};
   }
   async function reset() {
-    if (!practice) await forget(books.map(b=>b.id));
+    if (!practice) await forget(books.filter(b=>!b.indexOnly).map(b=>b.id));
     books.length=0;books.push(example);practice=true;selected.clear();cache.clear();
   }
   async function previews(rows) {
     const result=new Map(),pending=new Map();
     for (const row of rows) {
-      if (row.demo) result.set(row.uid,{...row.demo,images:[],notes:[]});
+      if (row.indexOnly) result.set(row.uid,{indexOnly:true,stem:row.indexStem||row.plain,answer:"",solution:"",notes:[],images:[]});
+      else if (row.demo) result.set(row.uid,{...row.demo,images:[],notes:[]});
       else if (cache.has(row.uid)) result.set(row.uid,cache.get(row.uid));
       else {
         if (!pending.has(row.bank)) pending.set(row.bank,[]);
@@ -299,6 +451,8 @@ function makeShelf() {
     return result;
   }
   async function transfer(title,entries) {
+    const locked=entries.find(r=>r.indexOnly);
+    if (locked) throw Error("请先打开「"+locked.book+"」的原题库文件，再导出所选题目.");
     if (practice&&!demoReady) {
       const rows=await eeRuntime.run({kind:"catalogue",bank:example.id},decodeBytes(practiceData));
       if (rows.length!==example.rows.length||rows.some((r,i)=>r.revision!==example.rows[i].revision))
@@ -312,5 +466,5 @@ function makeShelf() {
       throw Error("导出文件没有通过回读检查.");
     return buf;
   }
-  return {all,books,selected,load,reset,previews,transfer,get practice(){return practice;}};
+  return {all,books,selected,load,mount,attach,unmount,reset,previews,transfer,get practice(){return practice;}};
 }

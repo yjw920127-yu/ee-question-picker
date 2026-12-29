@@ -138,7 +138,9 @@ class _Drawing:
         # can carry information that must not be omitted from a preview.
         axis = seg["axis"]
         _check(left < x < right and top < y < bottom and not axis["ticks"])
-        _check(seg["w68"] == 0x0e and axis["b3"] == (0, 0, 0) and axis["d48"] == 0
+        # The axis font is a local ID. EE renumbers it on insertion.
+        _check(seg["w68"] in self.sheet.get("fontsheet", {}).get("fonts", {}))
+        _check(axis["b3"] == (0, 0, 0) and axis["d48"] == 0
                and axis["b30"] == 1 and axis["f"] == (1, 1))
         h, v = (_label(box, self.sheet) for box in seg["labels"])
         _check(h[0] in ("x", "X") and v[0] in ("y", "Y"))

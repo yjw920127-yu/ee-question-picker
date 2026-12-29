@@ -68,6 +68,10 @@ assert.deepEqual(plain(ai.suggestions(reply,selected).map(r=>[r.revision,r.tags[
 
 async function run() {
   const settings={address:"https://example.invalid/chat/completions",model:"mock",key:"fake-key-for-test"};
+  const hy={address:ai.services.zen.address,model:"tencent/hy4.1-flash"};
+  assert.equal(ai.outputLimit(hy),4096);
+  assert.equal(ai.outputLimit({...hy,address:settings.address}),1536);
+  assert.equal(ai.outputLimit(ai.services.zen),1536);
   assert.equal(requests.length,0);
   const result=await ai.ask(settings,messages,{aborted:false});
   assert.equal(result.text,reply);

@@ -51,12 +51,28 @@ self.onmessage = async ({data:{ticket, request, runtimeBytes, data}}) => {
       }
       return self.postMessage({ticket,ok:true});
     }
-    if (request.kind === "catalogue" || request.kind === "questions") {
+    if (request.kind === "attach") {
+      // The main thread verified the whole file against the saved index.
+      py.FS.writeFile(pathFor(request.bank), data);
+      return self.postMessage({ticket,ok:true});
+    }
+    if (request.kind === "inspect-wsd") {
+      request.path = pathFor(request.bank)+".wsd";
+      try {
+        py.FS.writeFile(request.path, data);
+        const result = JSON.parse(dispatch(JSON.stringify(request)));
+        return self.postMessage({ticket,...result});
+      } finally {
+        if (py.FS.analyzePath(request.path).exists) py.FS.unlink(request.path);
+      }
+    }
+    if (["catalogue","questions","load-wsd"].includes(request.kind)) {
       request.path = pathFor(request.bank);
       if (data) py.FS.writeFile(request.path, data);
     }
     const result = JSON.parse(dispatch(JSON.stringify(request)));
-    if (data && !result.ok) py.FS.unlink(request.path);
+    if (!result.ok && (data || request.kind === "load-wsd") && py.FS.analyzePath(request.path).exists)
+      py.FS.unlink(request.path);
     self.postMessage({ticket,...result});
   } catch {
     self.postMessage({ticket,ok:false,fatal:!ready,error:ready ?

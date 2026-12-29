@@ -1,22 +1,41 @@
 # 本地回归
 
-在独立源码目录先按 [构建说明](../README.md) 生成 `EE-Picker.html`. 使用临时资料和测试专用浏览器. 不需要真实 Key 或个人题库.
+在源码根目录运行. 只用自编示例和合成数据，无需个人文件或真实 API Key.
+
+## 无需浏览器或构建
+
+使用 Python 3.10 或更新版本，以及带 `node:test` 和 Web Crypto 的 Node.js.
 
 ```sh
 python3 -B -m unittest discover -s tests
 node tests/test_model.cjs
 node tests/test_vision.cjs
-node tests/smoke.cjs EE-Picker.html
+node tests/test_shelf.cjs
 ```
 
-第一组用自编题库和合成对象检查只读、原生对象、题序、图文指纹、题干和解析的独立选项编号、位置不明的题图提示、残缺题面回退、版本变化及拒绝覆盖. 第二组只用 Node 标准库检查标签、备份与 AI 请求和回复格式. 看图测试在 Node 内存中模拟消息与网络请求，覆盖图片限制、分组与题号. 浏览器测试需要本机已有 Playwright 和 Chrome for Testing. 如果没有本机托管的测试浏览器入口，使用环境变量 `CHROME_FOR_TESTING` 指定 Chrome for Testing 可执行文件的完整路径.
+- Python 检查只读、图表、分题、跳题、手打题号和导出回读. `test_ee_class.py` 核对原生题类、未分类回退及导出后重开，不从文字推断题类.
+- Node 分别检查标签与备份、模拟看图请求、讲义重新分题时的选题篮与取消替换.
 
-浏览器用例以无头模式运行，使用临时资料并禁用网络. 测试只用内置的 6 道自编题，以及从中选出 3 道题生成的中转库.
+## 离线浏览器测试
 
-- 模拟首次消息未能传输、首次解包失败，确认下一次无需刷新整页就可打开本地组件.
-- 搜索「点积」，核对文字命中为 0，相关公式只列出原题 #5，并检查标签弹窗里的公式渲染.
-- 模拟手动 AI 往返，检查错批次、部分采纳、题库回送、整篮和部分勾选追加标签，以及标签交集.
-- 给没有题头的题手动补来源，组合筛选届别、学校和考试，核对个人标签未变化，个人备份分别保存来源和标签.
-- 保存题单时核对题面和顺序. 刷新后先核对原库编号和顺序，确认未打开题库时没有题面. 补开中转库后检查是否回到原题单，再检查重新打开题库后按原顺序恢复选题篮，以及窄窗口下的回送界面.
+需 Playwright 和 Chrome for Testing，以无头模式使用临时资料，禁用网络. 若无本机托管的测试浏览器入口，用 `CHROME_FOR_TESTING` 指定 Chrome for Testing 可执行文件的完整路径.
 
-Windows EE 原生拖放请另行手动验证.
+```sh
+node tests/test_export_review.cjs
+```
+
+直接加载源码，检查「导出前核对」的提示、详情、窄窗口、读取失败及核对期间下载按钮可用.
+
+以下三项需先按[构建说明](../README.md#从源码构建)生成 HTML，首个参数为实际文件路径.
+
+```sh
+node tests/smoke.cjs EE-Picker.html
+node tests/handout_smoke.cjs EE-Picker.html
+node tests/index_smoke.cjs EE-Picker.html
+```
+
+- `smoke.cjs` 检查检索、手动粘回 AI 建议、采纳、来源筛选、备份、题单恢复和中转库.
+- `index_smoke.cjs` 用自编章节测试自愿保存索引、重开时零原库读取、检索与批量加标、按需打开原件、核对回送顺序和清除后保留个人标签. 普通文件选择用本地 HTML. 持久句柄测试用浏览器离线拦截的测试页面和源私有文件系统（OPFS）模拟，不会连接网站或操作用户文件夹.
+- `handout_smoke.cjs` 用 Python 合成讲义. Windows 默认调用 `python`，其他系统调用 `python3`，可用 `PYTHON` 指定解释器路径. 覆盖分题、卷末答案、去号、遇到不支持的表格后保留分组并重试、题类多选与重置、AI 旧草稿隔离、整份另存及重开. 改答案时需手动选择沿用的旧标记，不能按文件名和原题号自动贴回. 同时核对载入和导出后的「给这批题建议标签」入口，默认上限 10 题、看图关闭，筛剩 1 题后整份导出仍预览整批未打标签的题.
+
+Windows EE 的附加题库、拖放和最终排版需另行手动验证.

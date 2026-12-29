@@ -1,0 +1,54 @@
+<dialog id="wsd-dialog" aria-labelledby="wsd-title" aria-describedby="wsd-label">
+  <div class="dhead">
+    <div class="wsd-name">
+      <h2 id="wsd-title">从讲义选题</h2>
+      <p id="wsd-label" class="hint"></p>
+    </div>
+    <label id="wsd-number-option" class="opt" hidden title="只去掉已选题干首段和同号答案首段的题号，续段和解析保留.">
+      <input id="wsd-strip-numbers" type="checkbox" autocomplete="off">去掉手打题号
+    </label>
+    <button id="wsd-close" class="close" data-close aria-label="关闭">×</button>
+  </div>
+  <div id="wsd-body" class="dbody" tabindex="0" role="region" aria-label="讲义内容">
+    <div id="wsd-warnings" class="warning" hidden></div>
+    <section id="wsd-recognized">
+      <h3 id="wsd-summary"></h3>
+      <p>讲义可以直接载入本页，无需先建题库. <span id="wsd-save-action"></span></p>
+      <div id="wsd-samples" aria-label="题干摘录"></div>
+    </section>
+    <section id="wsd-editor" hidden>
+      <div class="wsd-tools">
+        <div class="wsd-line">
+          <strong id="wsd-current"></strong>
+          <button id="wsd-undo" class="link" disabled>撤回</button>
+          <button id="wsd-clear" class="link" disabled>清除题干</button>
+        </div>
+        <div id="wsd-roles" role="group" aria-label="选择要划的内容">
+          <button id="wsd-stem" data-role="stem"><b>题干</b><small>必选</small></button>
+          <button id="wsd-answer" data-role="answer"><b>答案</b><small>可不选</small></button>
+          <button id="wsd-solution" data-role="solution"><b>解析</b><small>可不选</small></button>
+        </div>
+        <p id="wsd-state" role="status"></p>
+        <button id="wsd-add" class="muted" disabled>记下这题，继续下一题</button>
+        <div id="wsd-groups" aria-label="已划好的题"></div>
+      </div>
+      <div class="wsd-paper">
+        <div class="wsd-line wsd-nav">
+          <strong id="wsd-count"></strong>
+          <input id="wsd-jump" type="number" min="1" step="1" inputmode="numeric" aria-label="要跳到的段号" placeholder="段号">
+          <button id="wsd-go" class="link">跳转</button>
+          <button id="wsd-first" class="link">开头</button>
+          <button id="wsd-last" class="link">末尾</button>
+        </div>
+        <div id="wsd-paragraphs" role="group" aria-label="按原文顺序选择段落"></div>
+      </div>
+    </section>
+  </div>
+  <div id="wsd-save-tip" class="hint" hidden>手动分题只在本页生效，请另存 .qdb. 普通正文分出的题暂未分类，另存后按 EE 默认的一类题编号.</div>
+  <div class="dfoot">
+    <button id="wsd-manual" class="link">手动分题</button>
+    <button id="wsd-auto" class="link" hidden>返回自动识别</button>
+    <button id="wsd-cancel">取消</button>
+    <button id="wsd-confirm" class="primary"></button>
+  </div>
+</dialog>
