@@ -52,13 +52,14 @@
     </div>
     <div id="index-note" class="note" hidden><span><b>我的题库</b>　<span id="index-caption"></span></span><button class="link" id="mine-settings">管理</button></div>
     <div id="handout-bar" class="note" hidden><div><b id="handout-name"></b><span id="handout-tip"></span></div><button class="muted" id="save-whole">另存本讲义题库</button></div>
-    <div id="example" class="note"><span id="example-text"><b>试用示例</b>　可以从 .wsd 讲义开始，也能打开已有的 .qdb 题库.</span><button id="resume-lists" class="link" hidden>继续备课</button><button id="select-files" class="link">选文件</button></div>
+    <div id="example" class="note"><span id="example-text"><b>试用示例</b>　可以从 .wsd 讲义开始，也能打开已有的 .qdb 题库.</span><button id="resume-lists" class="link" hidden>继续备课</button><span class="start-actions"><button id="quick-restore" class="link">导入旧备份</button><button id="select-files" class="link">选文件</button></span></div>
     <div id="load-box" role="status" hidden></div>
     <div class="filterbar">
       <button id="mobile-filter" class="small">筛选</button>
       <strong id="count">全部试题</strong>
       <select id="directory" aria-label="按目录筛选"></select>
       <button id="source-toggle" class="quiet" aria-controls="source-panel" aria-expanded="false" hidden><span>来源筛选</span><svg class="ico"><use href="#i-down"/></svg></button>
+      <button id="history-toggle" class="quiet" aria-controls="history-panel" aria-expanded="false" hidden>避开题单</button>
       <button id="clear-filters" class="link" hidden>重置</button>
       <button id="tag-matches" class="link" hidden>给结果加标签</button>
       <label class="ans"><input type="checkbox" id="answers"><span>显示答案</span></label>
@@ -70,6 +71,15 @@
       <div id="source-groups"></div>
       <p class="hint source-rule">同一行选任一项，不同行须同时满足. 可点题目下的来源修改.</p>
     </section>
+    <section id="history-panel" aria-label="避开选定题单" hidden>
+      <div class="history-head"><strong>不再选这些题单中的题</strong><button id="history-done" class="link">收起</button></div>
+      <p class="hint">任一份题单收录过的同版题都会隐藏. 只比对题干和答案的原始数据. 在 EE 重新另存或分题后，看起来相同的题也可能保留，请核对.</p>
+      <input type="search" class="text" id="history-search" aria-label="查找要避开的题单" placeholder="搜题单名称" autocomplete="off" hidden>
+      <div id="history-choices"></div>
+    </section>
+    <div id="history-active" class="subbar" hidden>
+      <span id="history-summary" role="status"></span><button id="history-clear" class="link">取消避重</button>
+    </div>
     <div id="formula-bar" hidden>
       <div class="search-groups" role="group" aria-label="搜索结果来源">
         <button id="text-tab" type="button">文字命中</button>
@@ -79,6 +89,11 @@
     </div>
     <div class="subbar" id="match" hidden></div>
     <div id="index-undo" class="note" hidden><span id="undo-desc"></span><button class="link" id="undo-tags">撤销本次加标</button></div>
+    <div id="replace-bar" hidden>
+      <div id="replace-desc" role="status"></div>
+      <button id="replace-cancel" class="link" hidden>取消换题</button>
+      <button id="replace-undo" class="link" hidden>撤销换题</button>
+    </div>
     <div id="results" aria-live="polite"></div>
     <div class="paginator" id="pages"><button id="prev">上一页</button><span id="number"></span><button id="next">下一页</button></div>
   </section>
@@ -206,6 +221,8 @@
   <div class="dbody">
     <h3 id="marks-summary"></h3>
     <p id="marks-state"></p>
+    <p id="backup-status" role="status"></p>
+    <button id="restore-files" class="muted" hidden>选择原题库</button>
     <p>备份含个人标签、收藏、手动修改的来源和题目指纹. 保存过题单时也包含题单名、文件显示名、原编号和顺序. 不含分题记录、文件路径、题面、答案、图或 Key. 手动分好题请另存 .qdb. 换电脑时带上题库和备份，两份都要保留.</p>
     <p class="hint">题号相同、题面文字相同都不会自动合并. 题面和答案的原始内容完全相同才共用标记. 原题改过时须由你核对.</p>
     <details class="soft-box" id="rename-tool" hidden>
@@ -218,6 +235,19 @@
     <div id="restore-preview" hidden><h3>合并标签</h3><p id="restore-summary"></p><button id="confirm-restore" class="primary">确认合并</button> <button id="reject-restore">放弃</button></div>
   </div>
   <div class="dfoot"><button id="import-tags">导入备份</button><button id="save-tags" class="primary">导出个人备份</button></div>
+</dialog>
+<dialog id="held-dialog" aria-labelledby="held-title">
+  <div class="dhead"><h2 id="held-title">篮中原题</h2><button data-close class="close" aria-label="关闭">×</button></div>
+  <div class="dbody" id="held-body"></div>
+  <div class="dfoot"><button data-close>返回筛选结果</button><button id="held-replace" class="primary">换这道题</button></div>
+</dialog>
+<dialog id="membership-dialog" aria-labelledby="membership-title">
+  <div class="dhead"><h2 id="membership-title">收录这道题的题单</h2><button data-close class="close" aria-label="关闭">×</button></div>
+  <div class="dbody">
+    <p class="hint">只按题干和答案都相同的版本统计. 收录情况不代表已经上课或布置过.</p>
+    <div id="membership-lists"></div>
+  </div>
+  <div class="dfoot"><button data-close>关闭</button></div>
 </dialog>
 <dialog id="lists-dialog" aria-labelledby="lists-title">
   <div class="dhead"><h2 id="lists-title">我的题单</h2><button data-close class="close" aria-label="关闭">×</button></div>
@@ -266,7 +296,7 @@
     <details><summary>如何搜索、保存标签？</summary><p>搜索题面可检索文字、题库名、目录、原题号和个人标签，多个条件用空格分隔. 搜「向量」「数量积」「垂直」「交集」等词时，可以切到「相关公式」看题干符号补充命中的题. 这部分不重复列出文字已命中的题，也不会自动给题目贴标签. 它不判定主考点. 部分公式、画布和图片中的内容可能搜不到. 标签可多选，题目须同时符合这些标签. 知识点、难度和用途都能自定义，同一道题可同时贴「椭圆」「弦长」「较难」「周五讲评」. 选多题后，可在选题篮点「加标签」. 可以逐题勾选，或点「仅当前命中」选择篮中符合筛选的题. 有两组搜索结果时，「仅文字命中」或「仅相关公式」只选当前这组，包含其他页. 批量添加会保留已有标签.</p><p>可自愿加入「我的题库」，下次直接搜. 个人标签会尝试存入当前浏览器，换浏览器、移动网页、清理数据或使用无痕模式时可能丢失. 请在「标签与备份」里定期导出备份.</p></details>
     <details><summary>怎样接着上次的题单备课？</summary><p>打开「我的题单」，点「查看题面和顺序」. 没打开原库时只能看到来源和原题号，点「打开对应题库」或「补开题库」，选好文件会自动回到这份题单. 点「放入选题篮」前，原来的选题不会被这份题单替换.</p><p>若只看到索引，可以先搜到题目，遇到授权提示时再选择原文件. 如果原题或答案变了，助手会保留缺题位置，请到 EE 核对. 只取已找到的题不会改掉原题单. 想保留原版，请用新名字另存.</p></details>
     <details><summary>预览与 EE 显示有差异？</summary><p>点题图可放大，按左右方向键切换同一部分的配图，Esc 返回. 部分表格、画布和公式按简化形式显示. 矢量图的文字、线型和图层请到 EE 核对. 中转题库直接保留原题与答案的 EE 数据，导出时会逐条回读核对. 最终效果请在 Windows EE 中复核. 不支持的记录可下载原题位置清单.</p></details>
-    <details><summary>文件与隐私</summary><p>EE 选题助手 v0.3.0 本机预览版，独立于 EduEditer. 中转题库格式已在 Windows EE 2.0.8.0 验证过样例. 离线功能不需要登录或联网. 支持本地 .qdb 文件和已验证的 EE 2.0.8 文字页 .wsd 讲义，暂不连接在线题库. 可打开至多 80 个文件，合计不超过 240 MB，单个文件不超过 128 MB. 一次可选 300 道题.</p></details>
+    <details><summary>文件与隐私</summary><p>EE 选题助手 v0.4.0 本机预览版，独立于 EduEditer. 中转题库格式已在 Windows EE 2.0.8.0 验证过样例. 离线功能不需要登录或联网. 支持本地 .qdb 文件和已验证的 EE 2.0.8 文字页 .wsd 讲义，暂不连接在线题库. 可打开至多 80 个文件，合计不超过 240 MB，单个文件不超过 128 MB. 一次可选 300 道题.</p></details>
     <details><summary>AI 会把什么发出去？</summary><p>普通检索、预览、题单和回送都可以离线使用. AI 默认关闭. 找题只发送你输入的需求，返回的关键词在本机匹配. 建议标签默认只发勾选的题干文字、临时序号、要求和参考词. 只有在本次打开助手时勾选「允许 AI 看题干图」，确认后才会一并发送所选题的预览图和图号. 请先点图放大检查，文字和图里可能有姓名、学校或出处. 不附加答案栏、解析栏、答案图、解析图、题库文件、路径或题目指纹.</p><p>调用使用你选择的平台与 Key，可能产生费用. Key 仅留在当前页面内存，关闭或刷新即清除. 接口必须允许本地网页跨域使用. 手动复制给 WorkBuddy 等 AI 只支持无图题，粘回同一批的 JSON 结果即可. 待确认的建议仅在本机保存，个人备份只包含已采纳的标记.</p></details>
     <details id="license-info"><summary>第三方许可</summary><pre id="license-text"></pre></details>
   </div>

@@ -132,7 +132,13 @@ const Sources=(()=>{
     }
     return map;
   }
-  const listEdits=map=>Array.from(map,([revision,values])=>({revision,...values}));
+  // Keep the backup stable regardless of which field the teacher edited first.
+  const listEdits=map=>Array.from(map,([revision,values])=>{
+    const out={revision};
+    for (const k of fields) if (Object.hasOwn(values,k)) out[k]=values[k];
+    if (values.origins) out.origins=values.origins;
+    return out;
+  });
   function mergeEdits(local,incoming) {
     const map=new Map(local);let added=0,conflicts=0;
     for (const [id,data] of incoming) {
