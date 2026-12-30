@@ -1,4 +1,10 @@
 "use strict";
+function atIndexedLocation(file,book) {
+  const {slot,parts}=book;
+  // A batch alias is a search label, not a directory on the teacher's disk.
+  if (slot.startsWith("group:")&&parts.length) return groupFile(inFolder(file,parts.slice(1)),parts[0]);
+  return inFolder(file,parts);
+}
 // Search without reopening a whole folder. Never persist a File, a worker
 // preview, teacher-only content, a credential, or a copy of the database.
 function makePersonalIndex(store) {
@@ -25,26 +31,58 @@ function makePersonalIndex(store) {
       throw Error("无法读出「我的题库」，没有更改旧索引. 仍可单独打开原文件.");
     }
   }
-  function rememberLocation(loaded,folder) {
+  // resolve() compares existing handles inside the selected root. It does
+  // not open the old files or ask the browser to grant additional access.
+  async function parentPath(book,root) {
+    // Compare the saved location, even after a temporary open changed the
+    // book or its handle. This handle is never used to read or save a file.
+    const saved=entries.get(book.slot),source=saved||book;
+    const folder=saved?(saved.folder||locations.get(saved)):folderFor(book);
+    if (folder?.kind!=="directory"||root?.kind!=="directory"||!root.resolve) return null;
+    try {
+      const prefix=await root.resolve(folder);
+      if (prefix===null) return null;
+      return prefix.length?[...prefix,...source.parts,source.fileName].join("/"):"";
+    } catch {return null;}
+  }
+  function rememberLocation(loaded,folder,picked) {
     for (const book of loaded) {
       if (book.handout) continue;
-      const handle=folder instanceof Map?folder.get(normalize([...book.parts,book.fileName].join("/"))):folder;
-      if (handle) locations.set(book,handle);
-      else locations.delete(book);
+      // An inherited search location need not be the path we just read.
+      const file=picked?.get(book);
+      let handle=folder instanceof Map?folder.get(file):folder;
+      if (handle?.kind==="directory") {
+        // A separate copy has a synthetic #2, #3, ... slot. Check the actual
+        // path that source() will read, including its original spelling.
+        const parts=file&&bookInfo(file).parts;
+        if (!parts||book.slot.startsWith("group:")||file.name!==book.fileName||
+            parts.length!==book.parts.length||parts.some((part,i)=>part!==book.parts[i])) handle=null;
+      }
+      // An explicit selection without a usable handle must not inherit
+      // an earlier folder just because that file had identical contents.
+      locations.set(book,handle||null);
     }
   }
-  async function save(loaded,active,retired=[]) {
+  async function save(loaded,active,retired=[],updateBook=null) {
     if (!available) throw Error("未能读出旧索引，已停止更新「我的题库」.");
+    if (updateBook&&(retired.length||loaded.some(b=>b.slot!==updateBook.slot)))
+      throw Error("更新目标与所选题库不一致，未更改索引.");
     const next=new Map(entries);
+    const numbered=numberedPaths([...entries.values(),...loaded]);
     for (const slot of retired) next.delete(slot);
     let count=0;
     for (const book of loaded) {
       if (book.handout||book.indexOnly||!book.fileName) continue;
       const folder=folderFor(book);
-      // A renamed copy replaces only its previous location. Two explicitly
-      // opened files can temporarily have the same contents after a restore.
-      for (const [slot,item] of next) if (slot!==book.slot&&item.hash===book.hash&&
-          !active.some(b=>b.slot===slot&&b.hash===item.hash)) next.delete(slot);
+      // An explicit update is not a rename. Even an unmounted namesake
+      // may now contain the same bytes and must keep its own saved location.
+      if (!updateBook&&!book.keepOtherLocations&&!entries.has(book.slot)&&!numbered.has(copyBase(book.slot))) {
+        const candidates=[...next.values()].filter(item=>item.hash===book.hash&&
+          chapterGroup(item.slot)===chapterGroup(book.slot));
+        const [previous]=candidates;
+        if (candidates.length===1&&!numbered.has(copyBase(previous.slot))&&
+            !active.some(b=>b.slot===previous.slot)) next.delete(previous.slot);
+      }
       next.set(book.slot,{...record(book),folder});count++;
     }
     if (!count) return {count:0};
@@ -62,37 +100,46 @@ function makePersonalIndex(store) {
       catch {throw Error("没有保存搜索索引，请检查浏览器的本机存储空间. 原文件不变.");}
     }
     entries=next;
-    return {count,lostPermission};
+    const missingAccess=loaded.filter(b=>!b.handout&&!b.indexOnly&&b.fileName&&!next.get(b.slot)?.folder).length;
+    return {count,lostPermission,missingAccess};
   }
   function folderFor(book) {
+    if (locations.has(book)) return locations.get(book);
     const ref=entries.get(book.slot);
-    return locations.get(book)||(ref?.hash===book.hash&&(ref.folder||locations.get(ref)))||null;
+    return (ref?.hash===book.hash&&(ref.folder||locations.get(ref)))||null;
   }
   async function source(book) {
     let folder=folderFor(book);
-    if (!folder) throw Error("请重新选择原文件.");
+    if (!folder||folder.kind==="directory"&&book.slot.startsWith("group:")) throw Error("请重新选择原文件.");
     if (typeof folder.requestPermission==="function"&&await folder.requestPermission({mode:"read"})!=="granted")
       throw Error("未获读取授权. 仍可检索，也可以重选原文件.");
-    if (folder.kind==="file") return inFolder(await folder.getFile(),book.parts);
+    if (folder.kind==="file") return atIndexedLocation(await folder.getFile(),book);
     for (const part of book.parts) folder=await folder.getDirectoryHandle(part);
     const handle=await folder.getFileHandle(book.fileName);
-    return inFolder(await handle.getFile(),book.parts);
+    return atIndexedLocation(await handle.getFile(),book);
   }
   async function clear() {
     await store.remove(storageKey);
     entries.clear();locations=new WeakMap();available=true;
   }
-  return {books,restore,rememberLocation,save,folderFor,source,clear,
+  return {books,restore,rememberLocation,save,parentPath,folderFor,source,clear,
     contains:book=>entries.get(book.slot)?.hash===book.hash,
     get count(){return entries.size;},get available(){return available;}};
 }
 
 // Only an explicit request for originals may ask for folder access.
 // A new page starts with search text alone, even if a grant is still valid.
+function accessNotice(count) {
+  return count?" 其中 "+count+" 份未保存读取授权，下次查看原题时请重选文件.":"";
+}
 function makeIndexView({index,shelf,button,note,openFiles,refresh,loadFiles,isBusy,ready}) {
   let locating=null,busy=false;
   const current=()=>shelf.practice?[]:shelf.books.filter(b=>!b.handout&&!b.indexOnly&&!index.contains(b));
-  const itemName=b=>!b.parts.length&&b.label!==b.basename?b.label+" · "+b.fileName:[...b.parts,b.fileName].join(" / ");
+  function itemName(b) {
+    if (!b.parts.length&&b.label!==b.basename) return b.label+" · "+b.fileName;
+    const copy=b.slot.match(/#([0-9]+)$/);
+    return [...b.parts,b.fileName].join(" / ")+(copy?"（另存 "+copy[1]+"）":"");
+  }
   const explain=e=>e.name==="NotFoundError"?"文件可能已移动，请重新选择.":["NotAllowedError","SecurityError"].includes(e.name)?"未获读取授权，索引仍可搜索.":e.message;
   function caption() {
     const cold=shelf.books.filter(b=>b.indexOnly);
@@ -132,7 +179,8 @@ function makeIndexView({index,shelf,button,note,openFiles,refresh,loadFiles,isBu
     const dialog=$("same-name-dialog"),list=$("same-name-items");
     $("same-name-note").textContent=save?"更新只影响本页和本机索引，不会覆盖硬盘上的文件.":
       "本次只更新当前页面，不改已保存的索引. 想下次直接搜到新版，请在「我的题库」记住本页的题库.";
-    $("same-name-file").textContent="「"+file.name+"」与已打开或记住的题库同名，内容有变化. 请选择对应的旧版，或把它单独加入.";
+    const path=[...bookInfo(file).parts,file.name].join(" / ");
+    $("same-name-file").textContent="「"+path+"」与已打开或记住的题库同名. 请选择对应的题库，或把它单独加入.";
     return new Promise(resolve=>{
       let action=false;
       const choose=value=>{action=value;dialog.close();};
@@ -163,7 +211,7 @@ function makeIndexView({index,shelf,button,note,openFiles,refresh,loadFiles,isBu
       for (const [book,file] of sources) {
         try {await shelf.attach(book,file);}
         catch(e) {
-          if (books.length===1&&e.message.includes("内容与索引不一致")) update={file,folder:index.folderFor(book)};
+          if (books.length===1&&e.message.includes("内容与索引不一致")) update={file,folder:index.folderFor(book),book};
           missing.push(book);reason=explain(e);
         }
       }
@@ -181,6 +229,8 @@ function makeIndexView({index,shelf,button,note,openFiles,refresh,loadFiles,isBu
   async function reconnect(files) {
     if (!locating||busy||!files.length) return;
     const status=$("locate-status"),target=locating;
+    // A new choice supersedes the previous candidate, even if it cannot be matched.
+    target.update=null;
     const controls=[...$("locate-dialog").querySelectorAll("button")];
     busy=true;status.textContent="正在核对文件…";for (const el of controls) el.disabled=true;
     let reason="";
@@ -202,7 +252,7 @@ function makeIndexView({index,shelf,button,note,openFiles,refresh,loadFiles,isBu
           await shelf.attach(match,file);target.books=target.books.filter(b=>b!==match);
         } catch(e) {
           if (target.books.length===1&&file.name===match.fileName&&e.message.includes("内容与索引不一致"))
-            target.update={file:inFolder(file,match.parts),folder:null};
+            target.update={file:atIndexedLocation(file,match),folder:null,book:match};
           reason=explain(e);
         }
       }
@@ -220,7 +270,11 @@ function makeIndexView({index,shelf,button,note,openFiles,refresh,loadFiles,isBu
     $("mine-current").onclick=async()=>{
       if (busy) return;
       busy=true;
-      try {await index.save(current(),shelf.books);busy=false;show();caption();$("mine-status").textContent="已加入「我的题库」，下次直接搜索.";}
+      try {
+        const {missingAccess}=await index.save(current(),shelf.books);
+        busy=false;show();caption();
+        $("mine-status").textContent="已加入「我的题库」，下次直接搜索."+accessNotice(missingAccess);
+      }
       catch(e) {$("mine-status").textContent=e.message;}
       finally {busy=false;}
     };
@@ -229,7 +283,7 @@ function makeIndexView({index,shelf,button,note,openFiles,refresh,loadFiles,isBu
       await shelf.mount(index.books());$("mine-dialog").close();await refresh(true);$("search").focus();
     };
     $("mine-clear").onclick=async()=>{
-      if (busy||!confirm("清除本机记住的题干文字、目录和文件位置？未打开的索引题会从本页和选题篮移除. 原文件、个人标记和题单都保留.")) return;
+      if (busy||!confirm("清除本机记住的题干文字、目录和文件位置？未打开的索引题会从本页和选题篮移除，未存的配图也会一并移除. 原文件、个人标记和题单都保留.")) return;
       try {await index.clear();shelf.unmount();$("mine-dialog").close();await refresh(true);note("本机索引已清除，个人标记和题单已保留.");}
       catch { $("mine-status").textContent="未能清除本机索引，请稍后重试."; }
     };
@@ -244,7 +298,7 @@ function makeIndexView({index,shelf,button,note,openFiles,refresh,loadFiles,isBu
     $("locate-update").onclick=()=>{
       const {update,leave}=locating;
       locating=null;$("locate-dialog").close();leave?.();
-      if (update) loadFiles([update.file],{save:true,folder:update.folder});
+      if (update) loadFiles([update.file],{save:true,folder:update.folder,updateBook:update.book});
       else openFiles(true);
     };
   }

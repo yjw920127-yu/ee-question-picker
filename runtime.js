@@ -1,5 +1,5 @@
 "use strict";
-const eeRuntime = (() => {
+function createEERuntime(){
   let worker, seq=0;
   const inflight=new Map();
   function failed(message="本地 EE 组件已停止，请移除题库并重新打开文件.") {
@@ -36,5 +36,6 @@ const eeRuntime = (() => {
       }
     });
   }
-  return {run};
-})();
+  return {run,close:()=>failed("已结束自检.")};
+}
+const eeRuntime=createEERuntime();

@@ -21,8 +21,9 @@ function chooseHandout(label,info,submit) {
     if (pending()) result[current()]=draft;
     return result;
   };
-  function remember() {
-    history.push({groups,draft,editing,role,anchor});
+  function remember(includeStrip=false) {
+    planMessage("");
+    history.push({groups,draft,editing,role,anchor,stripNumbers:includeStrip?strip.checked:undefined});
     if (history.length>60) history.shift();
   }
   function excerpt(value) {
@@ -89,14 +90,13 @@ function chooseHandout(label,info,submit) {
     }
     focusRow(buttons.get(visible[0]?.number));
   }
-  function validate(taken) {
-    if (!pending()) return "";
-    if (!draft.stem) return "请先划出这道题的题干.";
-    if (current()>=300) return "每次最多载入 300 题，请撤回本题或分批载入.";
+  function validate(taken,group,ordinal) {
+    if (!group.stem) return "请先划出这道题的题干.";
+    if (ordinal>=300) return "每次最多载入 300 题，请撤回本题或分批载入.";
     let last=0,reply=0;
     for (const key of roles) {
-      if (!draft[key]) continue;
-      const [a,b]=draft[key];
+      if (!group[key]) continue;
+      const [a,b]=group[key];
       if (a<=last) return "题干、答案、解析要依次排列，段落不能重叠.";
       // A separate answer key may be far away, but never cross an EE question marker.
       if (last) for (let n=last+1;n<a;n++) {
@@ -109,7 +109,7 @@ function chooseHandout(label,info,submit) {
       for (let n=a;n<=b;n++) {
         const p=byNumber.get(n);
         if (!p) return "所选范围缺少第 "+n+" 段，请重新选择.";
-        if (p.owner&&draft.stem[0]!==p.owner) return "第 "+n+" 段是第 "+p.owner+" 段那道题的"+names[nativeRole[p.role]]+"，请核对题干.";
+        if (p.owner&&group.stem[0]!==p.owner) return "第 "+n+" 段是第 "+p.owner+" 段那道题的"+names[nativeRole[p.role]]+"，请核对题干.";
         if (taken.has(n)) return "第 "+n+" 段已划给第 "+taken.get(n)+" 题，请重新选择.";
         if (p.marked&&(key!=="stem"||n!==a)) return "第 "+n+" 段是另一题的开头，请分开划题.";
         const original=nativeRole[p.role];
@@ -174,7 +174,7 @@ function chooseHandout(label,info,submit) {
       b.setAttribute("aria-pressed",!!(key||used));
     }
     previousSelection=currentSelection;
-    const error=validate(taken),state=$("wsd-state"),total=groups.length+Number(editing<0&&pending());
+    const error=pending()?validate(taken,draft,current()):"",state=$("wsd-state"),total=groups.length+Number(editing<0&&pending());
     // An invalid first click must not become the start of the next attempt.
     if (error) anchor=null;
     const full=!pending()&&groups.length===300;
@@ -191,7 +191,62 @@ function chooseHandout(label,info,submit) {
       !pending()&&groups.length?"继续划下一题，或点「修改」补上讲义末尾的答案.":
       "点选"+names[role]+"所在段落. 连续多段只需点首段和末段，答案、解析可不选.");
     confirm.disabled=!!error||!total;
+    $("wsd-save-plan").disabled=confirm.disabled;
     confirm.textContent=total?"载入 "+total+" 题":"载入本页";
+  }
+  const find=$("wsd-find"),kind=$("wsd-kind"),matches=$("wsd-matches"),planFile=$("wsd-plan-file");
+  let hits=[],hit=-1;
+  function search(){
+    buttons.get(hits[hit])?.classList.remove("wsd-match");
+    const query=normalize(find.value.trim());
+    hit=-1;
+    hits=visible.filter(p=>{
+      if(query&&!normalize(p.plain||"").includes(query))return false;
+      if(kind.value==="stem")return p.marked||p.printedNumber&&p.role!==9&&p.role!==10;
+      if(kind.value==="answer")return p.role===9||p.role===10||/^(参考)?(答案|解析|解答)/.test((p.plain||"").trim());
+      if(kind.value==="body")return !p.marked&&!nativeRole[p.role];
+      return true;
+    }).map(p=>p.number);
+    $("wsd-next").disabled=!hits.length;
+    matches.textContent=hits.length+" 处";
+  }
+  function nextHit(){
+    if(!hits.length)return;
+    buttons.get(hits[hit])?.classList.remove("wsd-match");
+    hit=(hit+1)%hits.length;
+    const number=hits[hit];
+    jump(number);buttons.get(number).classList.add("wsd-match");
+    matches.textContent=(hit+1)+" / "+hits.length;
+    find.focus({preventScroll:true});
+  }
+  find.value="";kind.value="all";find.oninput=kind.onchange=search;search();
+  function planMessage(text){
+    const el=$("wsd-plan-state");el.textContent=text;el.hidden=!text;
+  }
+  planMessage("");
+  function decodePlan(raw){
+    const file=JSON.parse(raw.replace(/^\uFEFF/,""));
+    if(file?.format!=="ee-picker.split"||file.version!==1||!Array.isArray(file.groups)||
+      !file.groups.length||file.groups.length>300||typeof file.stripNumbers!=="boolean")
+      throw Error("请选择本助手下载的分题记录.");
+    if(file.hash!==info.hash)throw Error("讲义内容与记录不一致，请打开原版讲义.");
+    const used=new Map();
+    const next=file.groups.map((item,i)=>{
+      const group=blank();
+      for(const key of roles){
+        const r=item?.[key];
+        if(r===null)continue;
+        if(!Array.isArray(r)||r.length!==2||!r.every(Number.isInteger)||r[0]<1||r[1]<r[0]||r[1]>rows.length)
+          throw Error("第 "+(i+1)+" 题段号无效.");
+        group[key]=r;
+      }
+      const error=validate(used,group,i);
+      if(error)throw Error(error);
+      for(const range of Object.values(group))if(range)
+        for(let n=range[0];n<=range[1];n++)used.set(n,i+1);
+      return group;
+    });
+    return {next,stripNumbers:file.stripNumbers};
   }
   function mode(on) {
     manual=on;
@@ -245,7 +300,7 @@ function chooseHandout(label,info,submit) {
   }
   $("wsd-jump").value="";$("wsd-jump").setCustomValidity("");
   strip.checked=false;
-  strip.onchange=paint;
+  strip.onchange=()=>{planMessage("");paint();};
   $("wsd-count").textContent="共 "+rows.length+" 段";
   for (const id of ["wsd-jump","wsd-go","wsd-first","wsd-last"]) $(id).disabled=!visible.length;
   mode(manual);
@@ -256,6 +311,20 @@ function chooseHandout(label,info,submit) {
       $("wsd-body").inert=$("wsd-number-option").inert=on;
       for (const id of ["wsd-close","wsd-manual","wsd-auto","wsd-cancel","wsd-confirm"]) $(id).disabled=on;
     }
+    planFile.onchange=async()=>{
+      const file=planFile.files[0];planFile.value="";
+      if(!file||loading)return;
+      let restored=false;
+      lock(true);
+      try{
+        if(file.size>128*1024)throw Error("文件过大，请核对分题记录.");
+        const {next,stripNumbers}=decodePlan(await file.text());
+        if((pending()||groups.length)&&!window.confirm("按记录恢复 "+next.length+" 题，替换当前分段和去号选项？可撤回."))return;
+        remember(true);groups=next;reset();strip.checked=stripNumbers;restored=true;
+        planMessage("已恢复 "+groups.length+" 题，请核对题干和答案再载入.");
+      }catch(e){planMessage((e instanceof SyntaxError?"分题记录无法读取.":e.message)+" 当前分题未改变.");}
+      finally{lock(false);paint();if(restored)jump(groups[0].stem[0]);}
+    };
     async function load() {
       const plan=manual?{mode:"manual",groups:selected()}:{mode:"auto"};
       if (manual&&strip.checked) plan.stripNumbers=true;
@@ -283,6 +352,7 @@ function chooseHandout(label,info,submit) {
       dialog.onclick=dialog.onkeydown=dialog.onclose=dialog.oncancel=null;
       list.onscroll=null;
       resize?.disconnect();
+      find.oninput=kind.onchange=planFile.onchange=null;find.value="";
       strip.onchange=null;strip.checked=false;
       for (const el of [list,samples,warnings,$("wsd-groups"),$("wsd-summary"),$("wsd-count"),
         $("wsd-state"),$("wsd-current"),$("wsd-save-action"),confirm]) el.replaceChildren();
@@ -301,6 +371,14 @@ function chooseHandout(label,info,submit) {
         (manual?$("wsd-stem"):confirm).focus();
         return;
       }
+      if (b.id==="wsd-next")return nextHit();
+      if (b.id==="wsd-open-plan")return planFile.click();
+      if (b.id==="wsd-save-plan"){
+        const data={format:"ee-picker.split",version:1,hash:info.hash,groups:selected(),stripNumbers:strip.checked};
+        download(JSON.stringify(data),"分题记录-"+info.hash.slice(0,10)+".json","application/json");
+        planMessage("已请求下载，请检查文件. 保留原讲义，下次可按段号继续编辑.");
+        return;
+      }
       if (b.id==="wsd-go") return go();
       if (b.id==="wsd-first") return jump(visible[0]?.number);
       if (b.id==="wsd-last") return jump(visible.at(-1)?.number);
@@ -308,6 +386,8 @@ function chooseHandout(label,info,submit) {
       if (b.dataset.role) {
         role=b.dataset.role;anchor=null;
       } else if (b.id==="wsd-undo") {
+        planMessage("");
+        if(history.at(-1).stripNumbers!==undefined)strip.checked=history.at(-1).stripNumbers;
         ({groups,draft,editing,role,anchor}=history.pop());
       } else if (b.id==="wsd-clear") {
         remember();draft={...draft,[role]:null};anchor=null;
@@ -329,6 +409,7 @@ function chooseHandout(label,info,submit) {
     };
     dialog.onkeydown=e=>{
       if (e.isComposing) return;
+      if(e.key==="Enter"&&e.target===find){e.preventDefault();nextHit();return;}
       if (e.key==="Enter"&&e.target.id==="wsd-jump") {e.preventDefault();go();return;}
       const n=Number(e.target.dataset.number);
       if (!n||!["ArrowUp","ArrowDown","Home","End"].includes(e.key)) return;

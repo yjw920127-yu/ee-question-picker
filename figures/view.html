@@ -1,0 +1,98 @@
+<dialog id="figure-dialog" aria-label="EE 配图台"><div id="figure-host"></div></dialog>
+<dialog id="item-figure-dialog" aria-label="选题篮配图"><div id="item-figure-host"></div></dialog>
+<template id="figure-template">
+<style>__FIGURE_STYLE__</style>
+<svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M3 18V5h6l2 2h10v3M3 19l3-8h16l-3 8Z"/></symbol>
+  <symbol id="save" viewBox="0 0 24 24"><path d="M4 4h12l4 4v12H4zM9 4v5h6V4M8 20v-7h8v7"/></symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v13h1"/></symbol>
+  <symbol id="spark" viewBox="0 0 24 24"><path d="m10 3 2.5 6.5L19 12l-6.5 2.5L10 21l-2.5-6.5L1 12l6.5-2.5ZM19 2v5m-2.5-2.5h5"/></symbol>
+  <symbol id="triangle" viewBox="0 0 24 24"><path d="M12 3 2 20h20Z"/><circle cx="12" cy="14.3" r="5.5"/></symbol>
+  <symbol id="curve" viewBox="0 0 24 24"><path d="M2 13h20M8 2v20m-5-18q9 32 18 0"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+</svg>
+<header><div class="bar">
+ <div class="brand"><svg class="mark" aria-hidden="true" viewBox="0 0 46 46"><rect width="46" height="46" rx="11" fill="currentColor"/><path d="M9 33 23 8l14 25H9Z" fill="none" stroke="#fffdf6" stroke-width="1.8"/><circle cx="23" cy="24.8" r="8" fill="none" stroke="#edc08d" stroke-width="1.8"/><path d="M23 7v27" stroke="white" stroke-width="1.2" stroke-dasharray="2 3"/><circle cx="23" cy="24.8" r="2.2" fill="#edc08d"/></svg>
+ <h1>EE 配图台</h1><span class="edition">本地作图</span></div>
+ <nav aria-label="图稿文件"><button id="open"><svg><use href="#folder"/></svg>打开图稿</button><input type="file" hidden id="file" accept=".json,application/json"><button id="save-draft"><svg><use href="#save"/></svg>保存图稿</button><button id="return-picker"><svg><use href="#back"/></svg>返回选题</button></nav>
+</div>
+<div id="attach-bar" hidden><div><strong id="attach-title"></strong><p id="attach-question"></p></div>
+<button id="use-separate">取用独立配图</button><button class="primary" id="apply-picture">确认配图</button></div>
+</header>
+<main>
+ <div class="tools">
+  <section>
+   <div class="title"><h2><span>01</span><label for="request">作图要求</label></h2><button class="text-btn" id="clear-request">清空</button></div>
+   <p class="sub">支持给出三边的三角形和闭区间二次函数.</p>
+   <div class="examples"><button id="tri" aria-pressed="true"><svg><use href="#triangle"/></svg>三角形示例</button><button id="quad" aria-pressed="false"><svg><use href="#curve"/></svg>二次函数示例</button></div>
+   <textarea rows="4" id="request" maxlength="1200" spellcheck="false" autocomplete="off" placeholder="写明三条边长，或写出二次函数和闭区间."></textarea>
+   <div class="ai-buttons"><button class="primary" id="manual"><svg><use href="#spark"/></svg>复制给 WorkBuddy</button><button id="direct">用自己的 Key</button></div>
+   <p class="note" id="request-note">只复制填写的要求，请勿带入隐私信息.</p>
+   <button id="return-text" class="text-btn" hidden>用当前图形填写要求</button>
+  </section>
+  <section id="adjust">
+   <div class="title"><h2><span>02</span>调整图形</h2><button id="reset" class="text-btn"><svg><use href="#back"/></svg>重置参数</button></div>
+   <p class="sub" id="param-note"></p>
+   <div id="numbers"></div><div class="switches" id="flags"></div>
+   <p class="error" id="invalid" role="alert" hidden></p>
+   <button class="text-btn" id="previous" hidden><svg><use href="#back"/></svg>撤回换图</button>
+  </section>
+ </div>
+ <div class="preview">
+  <div class="preview-head"><div><span class="overline">图纸预览</span><h2 id="paper-title"></h2></div><span class="badge" id="origin"></span></div>
+  <div class="board">
+   <div class="paper"><img id="art" alt="当前图稿"><p id="empty" hidden>请先调整作图参数.</p></div>
+  </div>
+  <div class="export-row">
+    <div><strong>带到 EE 里修改</strong><div class="note">打开新 WSD，双击画布编辑. 图元不联动，曲线按形状调整.</div></div>
+    <div class="files"><button id="wsd" class="primary"><svg><use href="#down"/></svg>导出 WSD</button>
+    <button id="png">导出 PNG</button></div>
+  </div>
+  <p id="status" role="status" class="status" hidden></p>
+  <div id="info"><div class="tabs">
+    <button id="verify" aria-pressed="true" aria-controls="checks-pane">核对数据</button>
+    <button id="native" aria-pressed="false" aria-controls="native-pane">在 EE 里作图</button>
+   </div>
+   <p class="warning" id="warning" hidden></p>
+   <div id="checks-pane"><ul id="checks"></ul></div>
+   <div id="native-pane" hidden><p id="native-text"></p><div class="native-row"><button id="copy-ee"><svg><use href="#copy"/></svg><span>复制步骤</span></button><small>参照 EE 帮助，控件以所用版本为准.</small></div><textarea id="copy-fallback" readonly hidden rows="3" aria-label="可手动复制的 EE 内容"></textarea></div>
+  </div>
+ </div>
+</main>
+<dialog id="assistant-dialog" aria-labelledby="ai-title">
+ <div class="dialog-head"><h2 id="ai-title">用 AI 读作图要求</h2><button id="cancel" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+ <div id="prompt-pane">
+  <p class="lead" id="ai-lead"></p><div id="ask-preview"></div>
+  <details id="prompt-details"><summary>查看发给 AI 的完整内容</summary><textarea readonly id="prompt" rows="6" aria-label="作图指令全文"></textarea></details>
+  <div id="paste-pane">
+   <button class="primary" id="copy-prompt"><svg><use href="#copy"/></svg>复制作图指令</button>
+   <p class="note" id="copy-status" role="status">请在 WorkBuddy 或其他 AI 中粘贴并发送.</p>
+   <label for="reply">把 AI 的完整回复粘回这里</label>
+   <textarea id="reply" rows="5" maxlength="16000" spellcheck="false" autocomplete="off" placeholder="请粘贴包含本次编号和绘图参数的 JSON."></textarea>
+   <button id="read" class="primary wide">预览这张图</button>
+  </div>
+  <div id="key-pane" hidden>
+   <label for="service">服务</label><select id="service"><option value="zen">ZenMux</option><option value="custom">自定义兼容接口</option></select>
+   <label for="address">HTTPS 接口</label><input id="address" type="url" autocomplete="off" spellcheck="false" placeholder="https://…/chat/completions">
+   <label for="model">模型名称</label><input id="model" autocomplete="off" maxlength="220" spellcheck="false">
+   <label for="key">API Key</label><input id="key" type="password" autocomplete="off" maxlength="2048" placeholder="仅本次调用使用">
+   <p class="note">发送前请核对地址. 只发送上面的文字指令，Key 用于接口认证，可能产生费用. 本页不保存 Key.</p>
+   <p class="warning" id="target" aria-live="polite"></p>
+   <button id="send" class="primary wide">确认发送一次</button>
+  </div>
+ </div>
+ <p class="error" id="ai-error" role="alert" hidden></p>
+ <div id="candidate" hidden>
+   <p class="lead">请核对边长、区间和标记. 这里只比对部分明写的数字，没提示也可能有错.</p><p id="compare"></p>
+   <div id="conflict" hidden>
+    <p id="differences" role="alert"></p><small>文字可能有歧义，选好后请核对预览. 两种选择都不再调用 AI.</small>
+    <div class="compare-actions"><button id="keep-proposal">保留图中数值</button><button id="repair">用文字中的数值重画</button></div>
+   </div>
+   <div id="decision" hidden><p id="decision-text"></p><button id="compare-again" class="text-btn">重新比较</button></div>
+   <img id="candidate-art" alt="AI 提议图稿"><p id="candidate-summary"></p><ul id="candidate-checks"></ul><p id="candidate-warning" class="warning" hidden></p>
+   <div class="approve-row"><button id="edit-request" class="text-btn">改作图要求</button><button id="again">修改回复</button><button class="primary" id="adopt">采用这张图</button></div>
+ </div>
+</dialog>
+</template>

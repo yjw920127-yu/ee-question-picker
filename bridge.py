@@ -269,6 +269,10 @@ def dispatch(msg):
             data=catalogue(req["path"])
         elif req["kind"]=="questions":
             data=previews(req["path"],req["ids"])
+        elif req["kind"]=="figure":
+            from figure_wsd import create
+            content=create(req["objects"])
+            data={"file":base64.b64encode(content).decode("ascii"),"count":len(req["objects"])}
         elif req["kind"]=="transfer":
             data=export_selection(req)
         else:

@@ -47,6 +47,7 @@ function openListRecovery({name,items,entries,rows,preview,requireOriginal,showP
     for (const k of gaps) {
       const {source,number}=items[k],row=ordered[k];
       const b=node("button","第 "+(k+1)+" 题 · "+sourceName(source)+" #"+number);
+      if(items[k].drawing)b.append(node("small","　有旧图，换题后需重新确认配图"));
       b.append(node("span",row?"改用 "+place(row):"待补",row?"":"recovery-empty"));
       b.setAttribute("aria-pressed",String(k===i));
       b.onclick=()=>select(k);slots.append(b);
@@ -57,6 +58,10 @@ function openListRecovery({name,items,entries,rows,preview,requireOriginal,showP
     back();search.value="";
     if (i<0) {results.replaceChildren();submit.focus();return;}
     $("recovery-position").textContent=(ordered[i]?"改选":"补")+"第 "+(i+1)+" 题";
+    const picture=items[i].drawing;
+    $("recovery-drawing").hidden=!picture;
+    $("recovery-drawing").onclick=picture?()=>download(
+      JSON.stringify({format:"ee-figure",version:1,drawing:picture}),"原第"+(i+1)+"题图稿.json","application/json"):null;
     keep.hidden=clear.hidden=!ordered[i];
     lookup();active.scrollIntoView({block:"nearest"});
   }

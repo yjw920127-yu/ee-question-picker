@@ -1,13 +1,15 @@
 "use strict";
 function makeAssistant({shelf,store,mark,earlier,viewPictures,showPart,known,dataRows,filtered,applyPlan,applyTags,note,button,readOriginals}) {
   const modal=$("ai-dialog"),typed=$("ai-query-text"),services=Assistant.services;
-  const demo=new Map(),pending=new Map(),skipped=new Set(),draftEdits=new Map();
+  // Exporting a demo question preserves its revision. Keep all review state separate.
+  const inbox=()=>({pending:new Map(),drafts:new Map(),skipped:new Set()});
+  const demo=inbox(),personal=inbox();
   const unchecked=new Set(),sessionDrafts=new Set();
   let recent=null;
   let saving=false,draftReady=true,editTimer;
   let settings=null,mode="find",plan=null,busy=false,request=null,sequence=0,prepared=null,manual=null;
   let candidates=[],edits=[],recoverable=true,scanCursor=new Map(),tally=0,batch=null;
-  const queue=()=>shelf.practice?demo:pending;
+  const currentInbox=()=>shelf.practice?demo:personal;
   const imagesOn=()=>mode==="tag"&&$("ai-images").checked;
   const imageCount=rows=>rows.reduce((n,r)=>n+(r.figures?.length||0),0);
   const manualHint="手动复制仅支持文字. 请关闭「允许 AI 看题干图」，再从无图题中选择.";
@@ -23,7 +25,7 @@ function makeAssistant({shelf,store,mark,earlier,viewPictures,showPart,known,dat
   }
   const openItems=()=>{
     const seen=preferred(inBatch()?batch.rows:dataRows());
-    return [...queue()].filter(([id])=>seen.has(id)&&(!recent||sessionDrafts.has(id)))
+    return [...currentInbox().pending].filter(([id])=>seen.has(id)&&(!recent||sessionDrafts.has(id)))
       .map(([id,tags])=>({row:seen.get(id),tags}));
   };
   function state(msg="",problem=false,scroll=false) {
@@ -122,7 +124,7 @@ function makeAssistant({shelf,store,mark,earlier,viewPictures,showPart,known,dat
     if (!items.length) host.append(node("p",inBatch()?"本批暂无待确认建议.":"当前题库没有待确认建议. 可以先到「建议标签」试一批.","hint"));
     for (const {row,tags} of items) {
       const heading=row.book+" · #"+row.id;
-      const saved=draftEdits.get(row.revision);
+      const saved=currentInbox().drafts.get(row.revision);
       const checked=(!recent||recent.has(row.revision))&&(saved?.checked??true);
       const {body,check}=entry(host,heading,row.plain.slice(0,170),checked);
       const input=node("input",null,"text");input.type="text";input.value=saved?.text??tags.join("，");input.maxLength=300;
@@ -130,7 +132,7 @@ function makeAssistant({shelf,store,mark,earlier,viewPictures,showPart,known,dat
       if (mark(row).tags.length) body.append(node("p","已有　"+mark(row).tags.join("、"),"hint"));
       body.append(input);
       const update=()=>{
-        draftEdits.set(row.revision,{text:input.value,checked:check.checked});meter();
+        currentInbox().drafts.set(row.revision,{text:input.value,checked:check.checked});meter();
         clearTimeout(editTimer);editTimer=setTimeout(remember,230);
       };
       check.onchange=input.oninput=update;edits.push({row,check,input,body});
@@ -154,7 +156,7 @@ function makeAssistant({shelf,store,mark,earlier,viewPictures,showPart,known,dat
   function localPool() {
     const scope=$("ai-scope").value;
     const rows=inBatch()?batch.rows:scope==="basket"?[...shelf.selected.values()]:filtered();
-    return [...preferred(rows.filter(r=>!queue().has(r.revision)&&(scope==="basket"||!skipped.has(r.revision))&&
+    return [...preferred(rows.filter(r=>!currentInbox().pending.has(r.revision)&&(scope==="basket"||!currentInbox().skipped.has(r.revision))&&
       (scope!=="unmarked"&&scope!=="batch"||unmarked(r)))).values()];
   }
   function imageMode() {
@@ -192,7 +194,7 @@ function makeAssistant({shelf,store,mark,earlier,viewPictures,showPart,known,dat
     const stamp=++sequence,host=$("ai-samples"),tip=$("ai-sample-tip");
     candidates=[];host.replaceChildren();tip.textContent="正在本机读取题面…";invalidate();disable(true);
     const limit=Number($("ai-limit").value),pool=localPool(),images=imagesOn();
-    $("ai-retry").hidden=!(inBatch()?batch.rows:dataRows()).some(r=>skipped.has(r.revision));
+    $("ai-retry").hidden=!(inBatch()?batch.rows:dataRows()).some(r=>currentInbox().skipped.has(r.revision));
     const reasons=new Map(),cold=[];
     const skip=reason=>reasons.set(reason,(reasons.get(reason)||0)+1);
     let shownImages=0;
@@ -282,7 +284,7 @@ function makeAssistant({shelf,store,mark,earlier,viewPictures,showPart,known,dat
     if (rows) {
       // Snapshot the requested occurrences before preview. Older drafts stay in the normal inbox.
       const option=new Option(label+" · 未打标签","batch");
-      batch={rows:rows.filter(r=>!queue().has(r.revision)&&unmarked(r)),option,limit:$("ai-limit").value,cursor:scanCursor};
+      batch={rows:rows.filter(r=>!currentInbox().pending.has(r.revision)&&unmarked(r)),option,limit:$("ai-limit").value,cursor:scanCursor};
       $("ai-scope").prepend(option);$("ai-limit").value="10";scanCursor=new Map();
     }
     $("ai-scope").value=batch?"batch":shelf.practice?"visible":"unmarked";
@@ -308,7 +310,7 @@ function makeAssistant({shelf,store,mark,earlier,viewPictures,showPart,known,dat
   async function remember() {
     counts();
     if (shelf.practice||!draftReady) return;
-    const data=[...pending].map(([id,tags])=>[id,tags,draftEdits.get(id)]);
+    const data=[...personal.pending].map(([id,tags])=>[id,tags,personal.drafts.get(id)]);
     try {await store.put("ai-drafts",JSON.stringify(data));recoverable=true;}
     catch {recoverable=false;}
   }
@@ -316,8 +318,8 @@ function makeAssistant({shelf,store,mark,earlier,viewPictures,showPart,known,dat
     try {
       const data=JSON.parse(await store.get("ai-drafts")||"[]");
       for (const [id,tags,edit] of data) if (validId(id)&&Array.isArray(tags)&&tags.every(t=>typeof t==="string")) {
-        pending.set(id,splitTags(tags.join(",")));
-        if (typeof edit?.text==="string"&&edit.text.length<=300&&typeof edit.checked==="boolean") draftEdits.set(id,edit);
+        personal.pending.set(id,splitTags(tags.join(",")));
+        if (typeof edit?.text==="string"&&edit.text.length<=300&&typeof edit.checked==="boolean") personal.drafts.set(id,edit);
       }
     } catch {recoverable=false;draftReady=false;}
     counts();
@@ -336,10 +338,10 @@ function makeAssistant({shelf,store,mark,earlier,viewPictures,showPart,known,dat
     const accepted=proposals.filter(p=>p.tags.length);
     const lookup=new Map(known().map(t=>[normalize(t),t]));
     for (const {revision,tags} of accepted) {
-      queue().set(revision,uniqueTags(tags.map(t=>lookup.get(normalize(t))||t)));
+      currentInbox().pending.set(revision,uniqueTags(tags.map(t=>lookup.get(normalize(t))||t)));
       sessionDrafts.add(revision);
     }
-    for (const p of proposals) if (!p.tags.length) skipped.add(p.revision);
+    for (const p of proposals) if (!p.tags.length) currentInbox().skipped.add(p.revision);
     await remember();return accepted.length;
   }
 
@@ -427,10 +429,10 @@ function makeAssistant({shelf,store,mark,earlier,viewPictures,showPart,known,dat
         if (!ok) throw Error("新标签只保留在页面中，请导出个人备份. 建议暂未清除.");
       } else if (!confirm("放弃这 "+chosenEdits.length+" 题的建议？原有标签会保留.")) return;
       for (const {row} of chosenEdits) {
-        queue().delete(row.revision);draftEdits.delete(row.revision);
-        if (!accept) skipped.add(row.revision);
+        currentInbox().pending.delete(row.revision);currentInbox().drafts.delete(row.revision);
+        if (!accept) currentInbox().skipped.add(row.revision);
       }
-      for (const item of edits) if (!item.check.checked) draftEdits.set(item.row.revision,{text:item.input.value,checked:false});
+      for (const item of edits) if (!item.check.checked) currentInbox().drafts.set(item.row.revision,{text:item.input.value,checked:false});
       await remember();review();
       const message=(accept?"已追加标签到 ":"已放弃建议 ")+chosenEdits.length+" 道题."+
         (shelf.practice?" 示例只在本页试用.":accept?" 标签存本机，不随 .qdb 导出.":"");
@@ -463,8 +465,8 @@ function makeAssistant({shelf,store,mark,earlier,viewPictures,showPart,known,dat
   for (const id of ["ai-instruction","ai-vocab","ai-query-text"]) $(id).oninput=invalidate;
   $("ai-reuse").onclick=()=>{$("ai-vocab").value=known().slice(0,15).join("，");invalidate();};
   $("ai-retry").onclick=()=>{
-    if (inBatch()) for (const r of batch.rows) skipped.delete(r.revision);
-    else skipped.clear();
+    if (inBatch()) for (const r of batch.rows) currentInbox().skipped.delete(r.revision);
+    else currentInbox().skipped.clear();
     scanCursor.clear();preview();
   };
   function selectAll(value) {for (const o of edits) {o.check.checked=value;o.check.onchange();}meter();}

@@ -84,3 +84,11 @@
   .wsd-sample{grid-template-columns:26px minmax(0,1fr);gap:2px 7px}
   .wsd-sample small:last-child{grid-column:2}
 }
+.wsd-find-row{flex-wrap:wrap}
+.wsd-find-row input,.wsd-find-row select{border:1px solid #c7d6cd;border-radius:5px;min-width:0;padding:5px;font-size:13px;background:white}
+.wsd-find-row input{flex:1 1 105px;max-width:100%}
+.wsd-find-row select{width:auto}
+#wsd-matches{min-width:50px;text-align:center;font-variant-numeric:tabular-nums}
+#wsd-paragraphs button.wsd-match{outline:2px solid #ba762f;outline-offset:-3px}
+.wsd-plans{justify-content:space-between;border-top:1px solid var(--line)}
+#wsd-plan-state{font-size:12px;margin:0}

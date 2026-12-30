@@ -124,9 +124,12 @@ class _Drawing:
                 self.bounds.append((a*x+c*y+u, b*x+d*y+v))
         self.parts.append(f'<g transform="matrix({_numbers(*matrix)})">{markup}</g>')
 
-    def text(self, matrix, label, x, y):
+    def text(self, matrix, label, x, y, centered=False):
         value, size, color = label
         width = size * sum(0.75 if ord(ch) < 128 else 1 for ch in value)
+        if centered:
+            x -= width/2
+            y -= size/2
         markup = (f'<text x="{_number(x)}" y="{_number(y+0.8*size)}" fill="{color}" '
                   f'font-size="{_number(size)}" font-family="serif" font-style="italic">'
                   f'{escape(value)}</text>')
@@ -169,7 +172,7 @@ class _Drawing:
         kind = seg["segtype"]
         if name == "Holder" and kind == 0xa002:
             _check(seg.get("b6c") == 4 and seg.get("f") == (0, 0) and not sh.get("f5c"))
-            self.text(matrix, _label(seg["formula"], self.sheet, seg.get("color", 0)), *seg["pt"])
+            self.text(matrix, _label(seg["formula"], self.sheet, seg.get("color", 0)), *seg["pt"], centered=True)
             return
 
         color, style, width = sh["pen"]
@@ -179,23 +182,38 @@ class _Drawing:
             _check(style == 0x1100 and sh.get("cap") == (0x400, 0x302))
             self.axes(matrix, seg, pen, width)
             return
-        _check(style == 0 and sh.get("cap") in (None, (0x400, 0x400)))
+        _check(sh.get("cap") in (None, (0x400, 0x400)))
+        dashed = style == 1 and kind == 0x4701
+        _check(style == 0 or dashed)
         if name == "Line" and kind == 0x6001:
             x, y = seg["ipts"]
             self.add(matrix, f'<circle cx="{_number(x)}" cy="{_number(y)}" '
-                     f'r="{_number(width/2)}" fill="{pen}"/>', [(x, y)], width/2)
+                     f'r="{_number(width)}" fill="{pen}"/>', [(x, y)], width)
             return
         if name in ("Path", "Line") and kind == 0x4701:
             x0, y0, x1, y1 = seg["ipts"]
             _check((x0, y0) != (x1, y1))
             d = f'M{_numbers(x0, y0)} L{_numbers(x1, y1)}'
             points = [(x0, y0), (x1, y1)]
+        elif name == "Path" and kind == 0x4284:
+            radius, x, y, angle = seg["circle"]
+            _check(not seg["ipts"] and 0 < radius <= 1e7 and math.isfinite(angle))
+            self.add(matrix, f'<circle cx="{_number(x)}" cy="{_number(y)}" r="{_number(radius)}" '
+                     f'stroke="{pen}" stroke-width="{_number(width)}" fill="none"/>',
+                     [(x, y)], radius+width/2)
+            return
+        elif name == "Path" and kind == 0x4703:
+            coords = seg["ipts"]
+            _check(8 <= len(coords) <= 3074 and len(coords) % 6 == 2)
+            d = f'M{_numbers(*coords[:2])} C{_numbers(*coords[2:])}'
+            points = list(zip(coords[::2], coords[1::2]))
         elif name == "Path" and kind == 0x4306:
             d, points = _arc(seg)
         else:
             raise ValueError("unsupported segment")
+        dash = f'stroke-dasharray="{_numbers(3*width, 2*width)}" ' if dashed else ''
         self.add(matrix, f'<path d="{d}" stroke="{pen}" stroke-width="{_number(width)}" '
-                 'fill="none"/>', points, width/2)
+                 f'{dash}fill="none"/>', points, width/2)
 
     def svg(self):
         xs, ys = zip(*self.bounds)

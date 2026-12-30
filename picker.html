@@ -19,9 +19,10 @@
   <div class="frame top">
     <div class="brand">
       <svg viewBox="0 0 42 42" width="38" height="38" fill="none" aria-hidden="true"><rect width="42" height="42" rx="11" fill="#145647"/><path d="M10 11h19M10 16h12M10 21h8M10 26h7" stroke="#f4f6eb" stroke-width="2.1" stroke-linecap="round"/><circle cx="25.5" cy="24.5" r="5.6" stroke="#f1d59b" stroke-width="2.2"/><path d="m30 29 4 4" stroke="#f1d59b" stroke-width="2.2" stroke-linecap="round"/></svg>
-      <h1>EE 选题助手</h1><span class="badge">本地版</span>
+      <h1>EE 选题助手</h1><span class="badge">v1.0</span>
     </div>
     <div class="actions">
+      <button id="figure-open" class="ghost">配图</button>
       <button id="help" class="ghost">使用说明</button>
       <button id="manage" class="ghost"><svg class="ico"><use href="#i-mark"/></svg>标签与备份</button>
       <button id="mine-open" class="ghost"><svg class="ico"><use href="#i-book"/></svg>我的题库</button>
@@ -130,10 +131,24 @@
     </div>
     <button id="files-path" class="action-card"><svg class="ico"><use href="#i-book"/></svg><span><b>选择题库或讲义</b><small>.qdb 章节题库和 .wsd 讲义可混选</small></span></button>
     <button id="folder-path" class="action-card"><svg class="ico"><use href="#i-folder"/></svg><span><b>选择题库文件夹</b><small>读取其中的 .qdb 文件，自动跳过 $local.qdb</small></span></button>
+    <button id="batch-folder-open" class="link">合并查找多个文件夹</button>
     <label id="remember-label" class="opt"><input id="remember" type="checkbox">在这个浏览器记住文件夹，下次由我点开</label>
     <div id="reopen-box" hidden><button id="reopen" class="link">重新读取上次的文件夹</button> <button id="forget-folder" class="link">忘记位置</button></div>
     <p id="open-note" class="hint">打开题库只在本机读取，不写回原库. 使用 AI 时另行确认发送范围. 新增或修改过原题后，请重新载入文件.</p>
   </div>
+</dialog>
+<dialog id="folder-batch" aria-labelledby="folder-batch-title">
+  <div class="dhead"><h2 id="folder-batch-title">合并查找多个文件夹</h2><button class="close" data-close aria-label="关闭">×</button></div>
+  <div class="dbody">
+    <p>依次选择文件夹，给每个目录取一个好记的简称. 两个目录都叫 QBank 时，可分别填「高一」和「高二」. 下次更新请沿用原简称.</p>
+    <p id="batch-hint" class="hint"></p>
+    <input type="file" multiple webkitdirectory id="batch-directory" hidden>
+    <div id="folder-queue"></div>
+    <button id="add-folder" class="muted">＋ 添加文件夹</button>
+    <p id="queue-status" role="status"></p>
+    <p class="hint">只读章节 .qdb，跳过隐藏项和 $local.qdb. 相同内容只载入一份. 不会改动原来的目录或文件.</p>
+  </div>
+  <div class="dfoot"><button data-close>返回</button><button class="primary" id="apply-folders">一起打开</button></div>
 </dialog>
 <dialog id="mine-dialog" aria-labelledby="mine-title">
   <div class="dhead"><h2 id="mine-title">我的题库</h2><button class="close" data-close aria-label="关闭">×</button></div>
@@ -229,8 +244,17 @@
     <p id="marks-state"></p>
     <p id="backup-status" role="status"></p>
     <button id="restore-files" class="muted" hidden>选择原题库</button>
-    <p>备份含个人标签、收藏、手动修改的来源和题目指纹. 保存过题单时也包含题单名、文件显示名、原编号和顺序. 不含分题记录、文件路径、题面、答案、图或 Key. 手动分好题请另存 .qdb. 换电脑时带上题库和备份，两份都要保留.</p>
+    <p>备份含个人标签、收藏、手动修改的来源和题目指纹. 保存过题单时也包含题单名、文件显示名、原编号、顺序和已配图的参数. 不含分题记录、文件路径、题面、答案、原图、作图要求或 Key. 手动分好题请另存 .qdb. 换电脑时带上题库和备份，两份都要保留.</p>
     <p class="hint">题号相同、题面文字相同都不会自动合并. 题面和答案的原始内容完全相同才共用标记. 原题改过时须由你核对.</p>
+    <details class="soft-box" id="migration">
+      <summary>换机核对</summary>
+      <p id="move-status"></p>
+      <p class="hint">按个人题单位置统计. 只查同版题，未读取原件的索引单独列出. 未存的选题篮、示例和单独的分题记录不在包内.</p>
+      <div id="move-lists"></div>
+      <button id="pack-move" class="muted">下载换机包</button>
+      <p id="move-help" class="hint">ZIP 内有个人备份 JSON 和原库清单，不含原题和答案. 换电脑请另带原件，解压后导入 JSON.</p>
+    </details>
+    <p id="safety-copy" hidden><button id="save-previous" class="link">下载上次合并前的备份</button><span class="hint" id="safety-state"></span></p>
     <details class="soft-box" id="rename-tool" hidden>
       <summary>重命名或合并标签</summary>
       <label for="rename-old">原标签</label><select id="rename-old" class="text"></select>
@@ -238,7 +262,7 @@
       <p id="rename-info" class="hint"></p>
       <button id="rename-go" disabled>确认修改并下载修改前备份</button>
     </details>
-    <div id="restore-preview" hidden><h3>合并标签</h3><p id="restore-summary"></p><button id="confirm-restore" class="primary">确认合并</button> <button id="reject-restore">放弃</button></div>
+    <div id="restore-preview" hidden><h3>合并个人备份</h3><p id="restore-summary"></p><button id="confirm-restore" class="primary">确认合并</button> <button id="reject-restore">放弃</button></div>
   </div>
   <div class="dfoot"><button id="import-tags">导入备份</button><button id="save-tags" class="primary">导出个人备份</button></div>
 </dialog>
@@ -276,6 +300,9 @@
     <h3 id="send-total"></h3><label for="transfer-name">中转题库名称</label>
     <input type="text" class="text" id="transfer-name" maxlength="28" autocomplete="off">
     <p id="raw-tip" class="hint"></p>
+    <details id="send-copies" hidden></details>
+    <label id="packet-choice" hidden><input type="checkbox" id="include-pictures"><span id="packet-count"></span></label>
+    <p id="packet-note" class="hint" hidden></p>
     <section id="export-review" hidden></section>
     <div class="warning"><b>教师用文件，含原答案与解析.</b> 保存到独立位置，请勿覆盖任何原题库或发给学生.</div>
     <div id="guide-block"></div>
@@ -294,16 +321,20 @@
   <div class="dhead"><h2 id="help-title">从选题到讲义</h2><button class="close" data-close aria-label="关闭">×</button></div>
   <div class="dbody">
     <p><b>原题在 EE 文件里，个人标签在助手里.</b> 打开题库或讲义就能选题，不用 AI. 「送回 EE」会下载独立的新题库，原文件不变.</p>
+    <div class="soft-box" id="self-box">
+      <button id="self-test" class="muted">运行离线自检</button>
+      <p class="hint" id="self-result" role="status">只用内置示例检查题库、答案和原生配图，不动你的选题篮，不下载文件.</p>
+    </div>
     <!-- TEACHER_HELP -->
     <details><summary>怎样按一类题、二类题、三类题筛选？</summary><p>题目有不同的 EE 原生类别时，在「EE 题类」点选一项或多项，点「不限」取消. 这里按原稿标记分类，不根据文字标题或难度猜测. 普通正文手动分出的题没有原类别，另存后使用 EE 默认的一类题编号.</p></details>
-    <details><summary>只有 .wsd 讲义，怎样建题库？</summary><p>点「打开文件」→「选择题库或讲义」，选一份 EE 2.0.8 的 .wsd. 已试题化的讲义按正文顺序载入. 普通讲义可手动点选题干、答案和解析的段落，集中在末尾的答案可以逐题补选. 只支持整段划分，同一段有多题或题干答案挤在一段时，请先在 EE 中分段. 如某题无法载入，分组仍在，可只改这一题再试.</p><p>打开多份文件时，从上方选择要另存的讲义. 「另存整份」会保存此讲义载入的全部题. 需要部分题时，请选入篮中，核对「送回 EE」旁的题数. 没有覆盖原稿或原题库. 手动分段只在这次操作中有效，下次请打开保存的 .qdb. 讲义的页眉、页脚、章节标题和页面布局不入库. 复杂图形务必在 EE 中核对，题库含教师答案.</p></details>
+    <details><summary>只有 .wsd 讲义，怎样建题库？</summary><p>点「打开文件」→「选择题库或讲义」，选一份 EE 2.0.8 的 .wsd. 已试题化的讲义按正文顺序载入. 普通讲义可手动点选题干、答案和解析的段落，集中在末尾的答案可以逐题补选. 只支持整段划分，同一段有多题或题干答案挤在一段时，请先在 EE 中分段. 如某题无法载入，分组仍在，可只改这一题再试.</p><p>打开多份文件时，从上方选择要另存的讲义. 「另存整份」会保存此讲义载入的全部题. 需要部分题时，请选入篮中，核对「送回 EE」旁的题数. 没有覆盖原稿或原题库. 下次可以打开保存的 .qdb，或在同版原稿中打开另存的分题记录. 讲义的页眉、页脚、章节标题和页面布局不入库. 复杂图形务必在 EE 中核对，题库含教师答案.</p></details>
     <details><summary>题目没有写出处，也能用吗？</summary><p>能. 可以直接选题，标签和来源都可以留空. 有题头时，网页会在本机识别部分年份、届别、学校、地区和考试. 文件名和答案不参与识别. 搜索框也能找已识别的校名. 要限定年份，请用「来源筛选」.</p><p>点题目下的「来源」可更正、清空或恢复识别值，点保存后生效. 同一份试卷的题可以先选入篮子，点「补来源」，勾选后统一填. 只补空栏，保留已有内容. 这些修改跟随个人备份，不改原题库，也不算个人标签. 原题改过后若出现「核对旧来源」，请比对旧值，确认无误再保存.</p></details>
     <div id="guide-help"></div>
     <details><summary>如何搜索、保存标签？</summary><p>搜索题面可检索文字、题库名、目录、原题号和个人标签，多个条件用空格分隔. 搜「向量」「数量积」「垂直」「交集」等词时，可以切到「相关公式」看题干符号补充命中的题. 这部分不重复列出文字已命中的题，也不会自动给题目贴标签. 它不判定主考点. 部分公式、画布和图片中的内容可能搜不到. 标签可多选，题目须同时符合这些标签. 知识点、难度和用途都能自定义，同一道题可同时贴「椭圆」「弦长」「较难」「周五讲评」. 选多题后，可在选题篮点「加标签」. 可以逐题勾选，或点「仅当前命中」选择篮中符合筛选的题. 有两组搜索结果时，「仅文字命中」或「仅相关公式」只选当前这组，包含其他页. 批量添加会保留已有标签.</p><p>可自愿加入「我的题库」，下次直接搜. 个人标签会尝试存入当前浏览器，换浏览器、移动网页、清理数据或使用无痕模式时可能丢失. 请在「标签与备份」里定期导出备份.</p></details>
     <details><summary>怎样接着上次的题单备课？</summary><p>打开「我的题单」，点「查看题面和顺序」. 没打开原库时只能看到来源和原题号，点「打开对应题库」或「补开题库」，选好文件会自动回到这份题单. 点「放入选题篮」前，原来的选题不会被这份题单替换.</p><p>若只看到索引，可以先搜到题目，遇到授权提示时再选择原文件. 如果原题或答案变了，助手会保留缺题位置，请到 EE 核对. 只取已找到的题不会改掉原题单. 想保留原版，请用新名字另存.</p></details>
     <details><summary>预览与 EE 显示有差异？</summary><p>点题图可放大，按左右方向键切换同一部分的配图，Esc 返回. 部分表格、画布和公式按简化形式显示. 矢量图的文字、线型和图层请到 EE 核对. 中转题库直接保留原题与答案的 EE 数据，导出时会逐条回读核对. 最终效果请在 Windows EE 中复核. 不支持的记录可下载原题位置清单.</p></details>
-    <details><summary>文件与隐私</summary><p>EE 选题助手 v0.5.0 本机预览版，独立于 EduEditer. 中转题库格式已在 Windows EE 2.0.8.0 验证过样例. 离线功能不需要登录或联网. 支持本地 .qdb 文件和已验证的 EE 2.0.8 文字页 .wsd 讲义，暂不连接在线题库. 可打开至多 80 个文件，合计不超过 240 MB，单个文件不超过 128 MB. 一次可选 300 道题.</p></details>
-    <details><summary>AI 会把什么发出去？</summary><p>普通检索、预览、题单和回送都可以离线使用. AI 默认关闭. 找题只发送你输入的需求，返回的关键词在本机匹配. 建议标签默认只发勾选的题干文字、临时序号、要求和参考词. 只有在本次打开助手时勾选「允许 AI 看题干图」，确认后才会一并发送所选题的预览图和图号. 请先点图放大检查，文字和图里可能有姓名、学校或出处. 不附加答案栏、解析栏、答案图、解析图、题库文件、路径或题目指纹.</p><p>调用使用你选择的平台与 Key，可能产生费用. Key 仅留在当前页面内存，关闭或刷新即清除. 接口必须允许本地网页跨域使用. 手动复制给 WorkBuddy 等 AI 只支持无图题，粘回同一批的 JSON 结果即可. 待确认的建议仅在本机保存，个人备份只包含已采纳的标记.</p></details>
+    <details><summary>文件与隐私</summary><p>EE 选题助手 v1.0.0 本机版，独立于 EduEditer. 中转题库格式已在 Windows EE 2.0.8.0 验证过样例. 离线功能不需要登录或联网. 支持本地 .qdb 文件和已验证的 EE 2.0.8 文字页 .wsd 讲义，暂不连接在线题库. 可打开至多 80 个文件，合计不超过 240 MB，单个文件不超过 128 MB. 一次可选 300 道题.</p></details>
+    <details><summary>AI 会把什么发出去？</summary><p>普通检索、预览、题单和回送都可以离线使用. AI 默认关闭. 配图只发填写的作图要求，不附带篮中试题. 找题只发送你输入的需求，返回的关键词在本机匹配. 建议标签默认只发勾选的题干文字、临时序号、要求和参考词. 只有在本次打开助手时勾选「允许 AI 看题干图」，确认后才会一并发送所选题的预览图和图号. 请先点图放大检查，文字和图里可能有姓名、学校或出处. 不附加答案栏、解析栏、答案图、解析图、题库文件、路径或题目指纹.</p><p>调用使用你选择的平台与 Key，可能产生费用. Key 仅留在当前页面内存，关闭或刷新即清除. 接口必须允许本地网页跨域使用. 手动复制给 WorkBuddy 等 AI 只支持无图题，粘回同一批的 JSON 结果即可. 待确认的建议仅在本机保存，个人备份只包含已采纳的标记.</p></details>
     <details id="license-info"><summary>第三方许可</summary><pre id="license-text"></pre></details>
   </div>
   <div class="dfoot"><button data-close class="primary">知道了</button></div>

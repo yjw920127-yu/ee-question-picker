@@ -287,6 +287,239 @@ async function exercise(browser,html,files,{picker,uncloneable=false,deny=false}
   } finally {await ctx.close();}
 }
 
+// Distinct directory grants can contain exactly the same relative filenames.
+async function namesake(browser,html,files) {
+  const ctx=await browser.newContext({offline:true,serviceWorkers:"block",acceptDownloads:true,viewport:{width:1440,height:940}});
+  try {
+    const local="https://picker.test/namesake.html",errors=[];
+    await ctx.route(/^https?:/i,route=>{
+      const r=route.request();
+      if (r.isNavigationRequest()&&r.url()===local) return route.fulfill({path:html,contentType:"text/html; charset=utf-8"});
+      errors.push("network");return route.abort();
+    });
+    await ctx.addInitScript(instrument,{picker:"directory"});
+    await ctx.addInitScript(()=>{
+      window.showDirectoryPicker=async()=>{
+        const root=await navigator.storage.getDirectory();
+        return root.getDirectoryHandle(window.testReads.pickers++?"新册":"旧册");
+      };
+      window.lookups=[];
+      const get=FileSystemDirectoryHandle.prototype.getFileHandle;
+      FileSystemDirectoryHandle.prototype.getFileHandle=function(name,opt) {
+        window.lookups.push([this.name,name]);return get.call(this,name,opt);
+      };
+    });
+    const p=await ctx.newPage();p.setDefaultTimeout(20000);
+    p.on("pageerror",e=>errors.push(e.message));
+    p.on("dialog",d=>{errors.push(d.message());return d.dismiss()});
+    await p.goto(local);await p.waitForSelector("#example");
+    const click=s=>p.locator(s).first().click(),wait=(s,text)=>p.locator(s).filter({hasText:text}).first().waitFor();
+    await p.evaluate(async volumes=>{
+      const root=await navigator.storage.getDirectory();
+      for(const [i,bytes] of volumes.entries()){
+        let folder=await root.getDirectoryHandle(i===2?"新册":"旧册",{create:true});
+        if(i===1)folder=await folder.getDirectoryHandle("专题",{create:true});
+        const handle=await folder.getFileHandle("函数.qdb",{create:true});
+        const writer=await handle.createWritable();
+        await writer.write(Uint8Array.from(atob(bytes),s=>s.charCodeAt(0)));await writer.close();
+      }
+    },[...files.map(f=>f.buffer),fs.readFileSync(sample)].map(b=>b.toString("base64")));
+    const add=async()=>{
+      await click("#open");await p.check("#index-check");await click("#folder-path");
+    };
+    await add();await wait("#load-box","已记住 2 份题库");
+    await add();await wait("#same-name-dialog","函数.qdb");
+    assert.equal(await p.locator("#same-name-items button").count(),2);
+    await click("#same-name-new");await wait("#load-box","已记住 1 份题库");
+    const saved=await p.evaluate(async()=>{
+      const value=await window.testStore("personal-index");
+      return value.books.map(b=>[b.slot,b.parts,b.rows.length,b.folder?.name||null]);
+    });
+    assert.equal(saved.length,3);assert.equal(saved.filter(b=>b[3]==="旧册").length,2);
+    await p.reload();await wait("#index-caption","3 份题库");
+    assert.deepEqual(await p.evaluate(()=>[window.testReads,window.lookups]),[{handles:[],pickers:0,bytes:[]},[]]);
+    await click("#mine-open");
+    await p.locator("#mine-books .index-book").filter({hasText:"另存 2"}).locator("button").click();
+    await p.waitForSelector("#locate-dialog[open],#results[aria-busy=false] .result-card:not(.index-only)");
+    const blocked=await p.isVisible("#locate-dialog");
+    assert.deepEqual(errors,[]);
+    assert(!blocked,"An authorized separate copy should reopen without choosing a file again");
+    assert.equal(saved.find(b=>b[0]==="函数.qdb#2")[3],"新册");
+    assert.deepEqual(await p.evaluate(()=>window.lookups),[["新册","函数.qdb"]]);
+    assert.deepEqual(await p.evaluate(()=>window.testReads),{pickers:0,handles:["函数.qdb"],bytes:["函数.qdb"]});
+    await wait("#count","找到 6 题");
+    assert.equal(await p.locator(".result-card:not(.index-only)").count(),6);
+    // An explicit refusal must stop before looking up any filenames.
+    await p.reload();await wait("#index-caption","3 份题库");
+    await p.evaluate(()=>{
+      window.requested=[];
+      FileSystemDirectoryHandle.prototype.requestPermission=async function({mode}){
+        window.requested.push([this.name,mode]);return "denied";
+      };
+    });
+    await click("#mine-open");
+    await p.locator("#mine-books .index-book").filter({hasText:"另存 2"}).locator("button").click();
+    await wait("#locate-reason","未获读取授权");
+    assert.deepEqual(await p.evaluate(()=>window.requested),[["新册","read"]]);
+    assert.deepEqual(await p.evaluate(()=>[window.testReads,window.lookups]),[{handles:[],pickers:0,bytes:[]},[]]);
+    assert.deepEqual(errors,[]);
+    console.log("PASS • separate copy uses only its own directory, no prompt or reads of either namesake");
+  } finally {await ctx.close();}
+}
+
+// Both directories have the same relative filename. Only the second copy changes.
+async function updateCopy(browser,html,files,manual) {
+  const ctx=await browser.newContext({offline:true,serviceWorkers:"block",viewport:{width:1440,height:940}});
+  try {
+    let accept=true;
+    const local="https://picker.test/target.html",errors=[],confirmations=[];
+    await ctx.route(/^https?:/i,route=>{
+      const r=route.request();
+      if(r.isNavigationRequest()&&r.url()===local)return route.fulfill({path:html,contentType:"text/html; charset=utf-8"});
+      errors.push("network");return route.abort();
+    });
+    await ctx.addInitScript(instrument,{picker:"directory"});
+    await ctx.addInitScript(()=>{
+      window.showDirectoryPicker=async()=>{
+        const root=await navigator.storage.getDirectory();
+        return root.getDirectoryHandle(window.chosenFolder||(window.testReads.pickers++?"新册":"旧册"));
+      };
+    });
+    const p=await ctx.newPage();p.setDefaultTimeout(15000);
+    const click=s=>p.locator(s).first().click(),wait=(s,text)=>p.locator(s).filter({hasText:text}).first().waitFor();
+    p.on("pageerror",e=>errors.push(e.message));
+    p.on("dialog",async d=>{confirmations.push(d.message());if(accept)await d.accept();else await d.dismiss()});
+    await p.goto(local);await p.waitForSelector("#example");
+    async function write(name,bytes) {
+      await p.evaluate(async({name,bytes})=>{
+        const root=await navigator.storage.getDirectory();
+        const folder=await root.getDirectoryHandle(name,{create:true});
+        const dir=await folder.getDirectoryHandle("专题",{create:true});
+        const h=await dir.getFileHandle("函数.qdb",{create:true});
+        const writer=await h.createWritable();
+        await writer.write(Uint8Array.from(atob(bytes),s=>s.charCodeAt(0)));await writer.close();
+      },{name,bytes:bytes.toString("base64")});
+    }
+    const emptyReads={pickers:0,handles:[],bytes:[]};
+    const saved=()=>p.evaluate(async()=>(await window.testStore("personal-index")).books.map(b=>[b.slot,b.label,b.folder?.name||null,b.rows.length,b.hash]));
+    const lists=p.locator("#mine-books .index-book");
+    const view=async()=>{
+      await click("#mine-open");
+      assert.equal(await lists.count(),2);
+      assert(!(await lists.first().innerText()).includes("另存"));
+      await lists.filter({hasText:"另存 2"}).locator("button").click();
+      await wait("#locate-names","另存 2");
+    };
+    await write("旧册",files[0].buffer);await write("新册",files[1].buffer);
+    await click("#open");await p.check("#index-check");await click("#folder-path");await wait("#load-box","已记住 1 份题库");
+    await click("#unload");await p.waitForSelector("#example");
+    await click("#open");assert(!await p.isChecked("#index-check"));await click("#folder-path");
+    await wait("#same-name-file","函数.qdb");await click("#same-name-new");await wait("#load-box","新载入");
+    await click("#mine-open");await click("#mine-current");await wait("#mine-status","已加入");
+    const before=await saved();
+    assert.deepEqual(before.map(b=>b.slice(0,4)),[
+      ["专题/函数.qdb","函数 · 专题","旧册",3],["专题/函数.qdb#2","函数 · 专题（另存 2）","新册",3]]);
+    const next=fs.readFileSync(sample);
+    await write("新册",next);await p.reload();await wait("#index-caption","2 份题库");
+    assert.deepEqual(await p.evaluate(()=>window.testReads),emptyReads);
+    const picks=p.locator(".result-card .pick");
+    await picks.nth(0).click();await picks.nth(3).click();
+    for(let i=0;i<2;i++) {
+      await p.locator(".edit-picture").nth(i).click();await click("#item-figure-host #quad");
+      await p.fill("#item-figure-host #field-c",String(i+1));await click("#item-figure-host #apply-picture");
+    }
+    const basket=()=>p.locator(".basket-line small").allTextContents();
+    const titles=await basket();assert.equal(titles.length,2);assert(titles[1].includes("另存 2"));
+    assert.equal(await p.locator(".remove-picture").count(),2);
+    await view();await wait("#locate-reason","原文件已经变更");
+    accept=false;await click("#locate-update");await wait("#load-box","保留原先打开的版本");
+    assert.match(confirmations.at(-1),/另存 2/);
+    assert.deepEqual(await saved(),before);assert.deepEqual(await basket(),titles);
+    assert.equal(await p.locator(".remove-picture").count(),2);
+    accept=true;
+    if(manual) await p.evaluate(()=>{
+      FileSystemDirectoryHandle.prototype.requestPermission=async()=>"denied";
+    });
+    await view();
+    if(manual){
+      await wait("#locate-reason","未获读取授权");
+      const supply=async(name,buffer)=>p.setInputFiles("#locate-files",{name,mimeType:"application/octet-stream",buffer});
+      await supply("函数.qdb",next);await wait("#locate-update","核对并更新");
+      await supply("其他.qdb",Buffer.from("unmatched"));await wait("#locate-update","更新索引");
+      await supply("函数.qdb",next);
+    }
+    await wait("#locate-update","核对并更新");await click("#locate-update");await wait("#load-box","已记住 1 份题库");
+    assert.match(confirmations.at(-1),/另存 2/);
+    const after=await saved();
+    assert.deepEqual(after[0],before[0]);
+    assert.deepEqual(after[1].slice(0,4),[before[1][0],before[1][1],manual?null:"新册",6]);
+    assert.equal(after[1][4],require("node:crypto").createHash("sha256").update(next).digest("hex"));
+    assert.deepEqual(await basket(),titles);assert.equal(await p.locator(".remove-picture").count(),2);
+    for(let i=0;i<2;i++) {
+      await p.locator(".edit-picture").nth(i).click();
+      assert.equal(await p.inputValue("#item-figure-host #field-c"),String(i+1));
+      await click("#item-figure-host #return-picker");
+    }
+    await click("#clear-picks");await p.reload();await wait("#index-caption","2 份题库");
+    assert.deepEqual(await saved(),after);assert.deepEqual(await p.evaluate(()=>window.testReads),emptyReads);
+    await click("#mine-open");await lists.first().locator("button").click();await wait("#count","找到 3 题");
+    if(!manual) {
+      await click("#mine-open");await lists.filter({hasText:"另存 2"}).locator("button").click();
+      await wait("#count","找到 6 题");
+      // Folder-wide refresh has no preselected index, even if the bytes match.
+      const ask=async()=>{
+        await p.evaluate(()=>{window.chosenFolder="新册"});
+        await click("#mine-open");await click("#mine-add");await click("#folder-path");
+        await wait("#same-name-file","专题 / 函数.qdb");
+        assert.equal(await p.locator("#same-name-items button").count(),2);
+      };
+      const choose=async()=>{
+        await ask();await p.locator("#same-name-items button").filter({hasText:"另存 2"}).click();
+        await wait("#load-box","已记住 1 份题库");
+        await p.reload();await wait("#index-caption","2 份题库");
+      };
+      const openTemporary=async name=>{
+        await click("#unload");await p.waitForSelector("#example");
+        await p.evaluate(value=>{window.chosenFolder=value},name);
+        await click("#open");assert(!await p.isChecked("#index-check"));await click("#folder-path");
+        await click("#same-name-items button");await wait("#load-box","新载入");
+      };
+      await write("新册",files[0].buffer);
+      await ask();await click("#same-name-dialog [data-close]");await wait("#load-box","已取消更新");
+      assert.deepEqual(await saved(),after);
+      // A temporary version at the first location must not displace the
+      // first saved index when the second changes to its saved bytes.
+      await write("临时册",files[1].buffer);
+      await openTemporary("临时册");assert.deepEqual(await saved(),after);
+      await choose();assert.match(confirmations.at(-1),/另存 2/);
+      const identical=await saved();
+      assert.deepEqual(identical[0],before[0]);
+      assert.deepEqual(identical[1],[before[1][0],before[1][1],"新册",3,before[0][4]]);
+      await openTemporary("旧册");assert.deepEqual(await saved(),identical);
+      await choose();assert.deepEqual(await saved(),identical);
+      // Single-file selection has no relative path. A matching digest alone
+      // must not move either copy or give its grant to the other index.
+      await p.evaluate(()=>{
+        window.showOpenFilePicker=async()=>{
+          const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle("新册");
+          return [await (await dir.getDirectoryHandle("专题")).getFileHandle("函数.qdb")];
+        };
+      });
+      await click("#open");await p.check("#index-check");await click("#files-path");
+      await wait("#same-name-items","另存 2");
+      await p.locator("#same-name-items button").filter({hasText:"另存 2"}).click();
+      await wait("#load-box","已记住 1 份题库");
+      await p.reload();await wait("#index-caption","2 份题库");
+      const selected=await saved();
+      assert.deepEqual(selected[0],before[0]);
+      assert.deepEqual(selected[1],[before[1][0],before[1][1],"函数.qdb",3,before[0][4]]);
+      console.log("PASS • folder and file refresh, cancellation, selected copy and identical grants");
+    }
+    assert.deepEqual(errors,[]);
+    console.log("PASS • nested copy",manual?"manual after denial":"authorized","cancel and update, two drawings, first index and grant unchanged");
+  }finally{await ctx.close()}
+}
+
 async function run() {
   if (!process.argv[2]) throw Error("Pass the built HTML");
   const html=path.resolve(process.argv[2]),managed=path.join(os.homedir(),".local","ops","chrome-test","chrome.cjs");
@@ -294,6 +527,8 @@ async function run() {
   if (!executablePath||!fs.existsSync(executablePath)) throw Error("Chrome for Testing is required");
   const files=chapters(),browser=await chromium.launch({executablePath,headless:true});
   try {
+    await namesake(browser,html,files);
+    for (const manual of [false,true]) await updateCopy(browser,html,files,manual);
     for (const mode of [{picker:"input"},{picker:"directory"},{picker:"directory",uncloneable:true},
       {picker:"file"},{picker:"file",deny:true}]) await exercise(browser,html,files,mode);
   } finally {await browser.close();}

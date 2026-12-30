@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 ASSETS = HERE / "vendor"
 EXPECTED = "9a52704e0ae5b07aaacb8e4fed9f1658e8024694a078695ea45ac79dee4cefcb"
 LIBRARY = ("wsd.py", "wsd_write.py", "eq2latex.py", "preview.py", "ee_local.py", "embedded_image.py", "embedded_gdi.py", "native_drawing.py",
-           "wsd_document.py", "wsd_import.py", "handout_stage.py")
+           "wsd_document.py", "wsd_import.py", "handout_stage.py", "figure_wsd.py")
 
 
 def b64(data):
@@ -60,6 +60,8 @@ def make(runtime):
     css+="\n"+read(HERE/"picker.css")+"\n"+read(HERE/"wsd_select.css")+"\n"+read(HERE/"export_review.css")+"\n"+read(HERE/"lesson_prep.css")+"\n"+read(HERE/"list_recovery.css")
     page=read(HERE/"picker.html").replace("<!-- TEACHER_HELP -->",read(HERE/"teacher-help.html"))
     app=page+read(HERE/"list_recovery.html")+read(HERE/"assistant.html")+read(HERE/"wsd_select.html")
+    figure_css=read(HERE/"figures/style.css")
+    app+=read(HERE/"figures/view.html").replace("__FIGURE_STYLE__",figure_css)
     worker=read(ASSETS/"fflate.min.js")+"\n"+read(HERE/"worker.js")
     sys.path[:0]=[str(HERE),str(HERE/"lib")]
     import bridge
@@ -76,11 +78,12 @@ def make(runtime):
         "const packedWorkerScript="+json.dumps(worker,ensure_ascii=False)+";",
         "const practiceRows="+json.dumps(rows,ensure_ascii=False,separators=(",",":"))+";",
         "const practiceData="+json.dumps(b64(demo_db))+";",
-        read(HERE/"runtime.js"),read(HERE/"render.js"),read(HERE/"sources.js"),read(HERE/"library.js"),read(HERE/"personal_index.js"),read(HERE/"assistant.js"),read(HERE/"assistant-panel.js"),read(HERE/"wsd_select.js"),read(HERE/"export_review.js"),read(HERE/"lesson_prep.js"),read(HERE/"tag_batch.js"),read(HERE/"list_recovery.js"),read(HERE/"picker.js"),
+        read(HERE/"runtime.js"),read(HERE/"render.js"),read(HERE/"sources.js"),read(HERE/"library.js"),read(HERE/"personal_index.js"),read(HERE/"folder_batch.js"),read(HERE/"assistant.js"),read(HERE/"assistant-panel.js"),read(HERE/"wsd_select.js"),read(HERE/"export_review.js"),read(HERE/"lesson_prep.js"),read(HERE/"tag_batch.js"),read(HERE/"list_recovery.js"),
+        read(HERE/"figures/drawing.js"),read(HERE/"figures/compare.js"),read(HERE/"figures/packet.js"),read(HERE/"figures/app.js"),read(HERE/"migration.js"),read(HERE/"self_check.js"),read(HERE/"picker.js"),
     ])]
     scripts=[re.sub(r"</script",r"<\\/script",s,flags=re.I).replace("\r\n","\n").replace("\r","\n") for s in scripts]
     policy=("default-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src https:; "
-            "worker-src blob:; img-src data: blob:; font-src data:; style-src "+sha(css)+
+            "worker-src blob:; img-src data: blob:; font-src data:; style-src "+sha(css)+" "+sha(figure_css)+
             "; script-src blob: 'wasm-unsafe-eval' "+" ".join(map(sha,scripts))+";")
     notices="\n\n".join([read(HERE/"LICENSE"),read(ASSETS/"katex/LICENSE"),read(ASSETS/"KaTeX-fonts-OFL.txt"),read(ASSETS/"fflate.LICENSE"),
         "Pyodide 314.0.8 · MPL 2.0 · Unmodified runtime · Source https://github.com/pyodide/pyodide/tree/314.0.8",
